@@ -3429,11 +3429,13 @@ async fn prefetch_keyword_batch(
         }
     }
 
-    let max_candidates = if options.detail_budget == 0 {
-        usize::MAX
-    } else {
-        options.detail_budget
-    };
+    // Keep prefetch speculative and bounded. Waiting for every candidate in a
+    // batch turns the first admission into a full detail barrier, which is
+    // worse than serial discovery on the slow Gitee detail path.
+    let max_candidates = options
+        .detail_workers
+        .max(1)
+        .saturating_mul(options.query_workers.max(1));
     candidates.truncate(max_candidates);
     let detail_futures = candidates.into_iter().map(|(full_name, age_would_drop)| {
         let key = full_name.to_lowercase();
