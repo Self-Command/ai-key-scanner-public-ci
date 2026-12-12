@@ -1,0 +1,1063 @@
+[
+  {
+    "provider": "openai",
+    "key_type": "project_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.95,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "openai_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "anthropic",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.95,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "anthropic_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "openrouter",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-or-v1-[A-Za-z0-9]{40,}",
+    "confidence": 0.95,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "openrouter_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "huggingface",
+    "key_type": "access_token",
+    "pattern": "(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{30,}",
+    "confidence": 0.9,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "huggingface_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "groq",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{40,}",
+    "confidence": 0.9,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "groq_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "xai",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])xai-[A-Za-z0-9]{40,}",
+    "confidence": 0.88,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "xai_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "perplexity",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])pplx-[A-Za-z0-9]{30,}",
+    "confidence": 0.88,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "perplexity_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "replicate",
+    "key_type": "api_token",
+    "pattern": "(?<![A-Za-z0-9_-])r8_[A-Za-z0-9]{30,}",
+    "confidence": 0.88,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "replicate_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "fireworks",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])fw_[A-Za-z0-9]{30,}",
+    "confidence": 0.86,
+    "require_context": false,
+    "require_key_label": false,
+    "context_patterns": [],
+    "match_reason": "fireworks_structured_prefix",
+    "source": "base"
+  },
+  {
+    "provider": "google_ai",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}",
+    "confidence": 0.8,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "gemini",
+      "generativelanguage",
+      "google\\s*ai",
+      "vertex",
+      "googleapis.*generative"
+    ],
+    "match_reason": "google_api_key_with_ai_context",
+    "source": "base"
+  },
+  {
+    "provider": "zhipu",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9])([A-Fa-f0-9]{24,32}\\.[A-Za-z0-9]{16,32})(?![A-Za-z0-9])",
+    "confidence": 0.7,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "zhipu",
+      "bigmodel",
+      "glm",
+      "chatglm"
+    ],
+    "match_reason": "zhipu_id_secret_with_context",
+    "source": "base"
+  },
+  {
+    "provider": "volcengine_ark",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])ark-[0-9a-fA-F-]{36}-[A-Za-z0-9_-]{8,}",
+    "confidence": 0.75,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "volcengine",
+      "volces",
+      "doubao",
+      "ark\\s*api"
+    ],
+    "match_reason": "volcengine_ark_with_context",
+    "source": "base"
+  },
+  {
+    "provider": "aws_bedrock",
+    "key_type": "access_key_id",
+    "pattern": "(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])",
+    "confidence": 0.55,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "bedrock",
+      "aws",
+      "amazon"
+    ],
+    "match_reason": "aws_access_key_with_bedrock_or_aws_context",
+    "source": "base"
+  },
+  {
+    "provider": "azure_openai",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Fa-f0-9])[a-fA-F0-9]{32}(?![A-Fa-f0-9])",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": true,
+    "context_patterns": [
+      "azure.*openai",
+      "openai.*azure",
+      "azure\\.com",
+      "api-version"
+    ],
+    "match_reason": "azure_key_with_openai_context",
+    "source": "base"
+  },
+  {
+    "provider": "mistral",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9])[A-Za-z0-9]{32}(?![A-Za-z0-9])",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": true,
+    "context_patterns": [
+      "mistral"
+    ],
+    "match_reason": "mistral_32_char_with_context",
+    "source": "base"
+  },
+  {
+    "provider": "cohere",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9])[A-Za-z0-9]{40}(?![A-Za-z0-9])",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": true,
+    "context_patterns": [
+      "\\bcohere\\b"
+    ],
+    "match_reason": "cohere_40_char_with_context",
+    "source": "base"
+  },
+  {
+    "provider": "together",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Fa-f0-9])[a-fA-F0-9]{64}(?![A-Fa-f0-9])",
+    "confidence": 0.55,
+    "require_context": true,
+    "require_key_label": true,
+    "context_patterns": [
+      "together",
+      "together\\.xyz"
+    ],
+    "match_reason": "together_64_hex_with_context",
+    "source": "base"
+  },
+  {
+    "provider": "deepseek",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.65,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "deepseek"
+    ],
+    "match_reason": "generic_sk_with_deepseek_context",
+    "source": "base"
+  },
+  {
+    "provider": "mineru",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.75,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "mineru",
+      "mineru\\.net"
+    ],
+    "match_reason": "generic_sk_with_mineru_context",
+    "source": "base"
+  },
+  {
+    "provider": "moonshot",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.65,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "moonshot",
+      "kimi"
+    ],
+    "match_reason": "generic_sk_with_moonshot_context",
+    "source": "base"
+  },
+  {
+    "provider": "siliconflow",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.65,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "siliconflow",
+      "silicon\\s*flow"
+    ],
+    "match_reason": "generic_sk_with_siliconflow_context",
+    "source": "base"
+  },
+  {
+    "provider": "dashscope",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.65,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "dashscope",
+      "qwen",
+      "aliyun",
+      "bailian"
+    ],
+    "match_reason": "generic_sk_with_dashscope_context",
+    "source": "base"
+  },
+  {
+    "provider": "openai",
+    "key_type": "legacy_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.6,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "openai",
+      "gpt",
+      "chatgpt",
+      "api\\.openai\\.com"
+    ],
+    "match_reason": "generic_sk_with_openai_context",
+    "source": "base"
+  },
+  {
+    "provider": "google",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "google",
+      "Google\\ Gemini",
+      "generativelanguage\\.googleapis\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "moonshot-cn",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "moonshot\\-cn",
+      "Kimi\\ \\(China\\)",
+      "api\\.moonshot\\.cn"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "kimi-code",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "kimi\\-code",
+      "Kimi\\ Code",
+      "api\\.kimi\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "kimi-code-cn",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "kimi\\-code\\-cn",
+      "Kimi\\ Code\\ \\(China\\)",
+      "api\\.kimi\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "zai",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "zai",
+      "Z\\.ai",
+      "api\\.z\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "minimax",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "minimax",
+      "api\\.minimax\\.io"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "minimax-cn",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "minimax\\-cn",
+      "MiniMax\\ \\(China\\)",
+      "api\\.minimaxi\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "stepfun",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "stepfun",
+      "api\\.stepfun\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "stepfun-cn",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "stepfun\\-cn",
+      "StepFun\\ \\(China\\)",
+      "api\\.stepfun\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "xiaomi",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "xiaomi",
+      "Xiaomi\\ MiMo",
+      "token\\-plan\\-cn\\.xiaomimimo\\.com",
+      "token\\-plan\\-sgp\\.xiaomimimo\\.com",
+      "token\\-plan\\-ams\\.xiaomimimo\\.com",
+      "api\\.xiaomimimo\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "longcat",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "longcat",
+      "api\\.longcat\\.chat"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "baidu-qianfan",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "baidu\\-qianfan",
+      "Baidu\\ Qianfan",
+      "qianfan\\.baidubce\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "tencent-cloud",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "tencent\\-cloud",
+      "Tencent\\ Cloud",
+      "tokenhub\\.tencentmaas\\.com",
+      "tokenhub\\-intl\\.tencentmaas\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "huaweicloud",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "huaweicloud",
+      "Huawei\\ Cloud\\ MaaS",
+      "api\\.modelarts\\-maas\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "volcengine",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "volcengine",
+      "Volcengine\\ Ark",
+      "ark\\.cn\\-beijing\\.volces\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwen",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwen",
+      "dashscope\\-intl\\.aliyuncs\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwen-cn",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwen\\-cn",
+      "Qwen\\ \\(China\\)",
+      "dashscope\\.aliyuncs\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwen-token-plan",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwen\\-token\\-plan",
+      "Qwen\\ Token\\ Plan",
+      "token\\-plan\\.maas\\.qianwenaiapi\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "bailian-token-plan",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "bailian\\-token\\-plan",
+      "Bailian\\ Token\\ Plan",
+      "token\\-plan\\.cn\\-beijing\\.maas\\.aliyuncs\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "alibaba-token-plan",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "alibaba\\-token\\-plan",
+      "Alibaba\\ Cloud\\ Token\\ Plan",
+      "token\\-plan\\.ap\\-southeast\\-1\\.maas\\.aliyuncs\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwencloud-token-plan",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwencloud\\-token\\-plan",
+      "Qwen\\ Cloud\\ Token\\ Plan",
+      "token\\-plan\\.maas\\.qwencloudapi\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwencloud",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwencloud",
+      "Qwen\\ Cloud",
+      "ap\\-southeast\\-1\\.maas\\.qwencloudapi\\.com",
+      "us\\-east\\-1\\.maas\\.qwencloudapi\\.com",
+      "eu\\-central\\-1\\.maas\\.qwencloudapi\\.com",
+      "ap\\-northeast\\-1\\.maas\\.qwencloudapi\\.com",
+      "cn\\-hongkong\\.maas\\.qwencloudapi\\.com",
+      "cn\\-beijing\\.maas\\.qwencloudapi\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "voyage",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "voyage",
+      "Voyage\\ AI",
+      "api\\.voyageai\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "bedrock",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "bedrock",
+      "Amazon\\ Bedrock",
+      "bedrock\\-runtime\\.us\\-east\\-1\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.us\\-east\\-2\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.us\\-west\\-2\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.eu\\-central\\-1\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.eu\\-west\\-1\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.eu\\-west\\-3\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.ap\\-northeast\\-1\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.ap\\-southeast\\-1\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.ap\\-southeast\\-2\\.amazonaws\\.com",
+      "bedrock\\-runtime\\.ap\\-south\\-1\\.amazonaws\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "bedrock-mantle",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "bedrock\\-mantle",
+      "Amazon\\ Bedrock\\ \\(Mantle\\)",
+      "bedrock\\-mantle\\.us\\-east\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.us\\-east\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.us\\-west\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-central\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-central\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-north\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-south\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-west\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.eu\\-west\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-northeast\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-northeast\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-south\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-southeast\\-1\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-southeast\\-2\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-southeast\\-3\\.api\\.aws",
+      "bedrock\\-mantle\\.ap\\-southeast\\-4\\.api\\.aws",
+      "bedrock\\-mantle\\.sa\\-east\\-1\\.api\\.aws"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "ollama-cloud",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "ollama\\-cloud",
+      "Ollama\\ Cloud",
+      "ollama\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "nous",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "nous",
+      "Nous\\ Portal",
+      "inference\\-api\\.nousresearch\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "vercel",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "vercel",
+      "Vercel\\ AI\\ Gateway",
+      "ai\\-gateway\\.vercel\\.sh"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "gmicloud",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "gmicloud",
+      "GMI\\ Cloud",
+      "api\\.gmi\\-serving\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "opencode-go",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "opencode\\-go",
+      "OpenCode\\ Go",
+      "opencode\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "clinepass",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "clinepass",
+      "api\\.cline\\.bot"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "opencode-zen",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "opencode\\-zen",
+      "OpenCode\\ Zen",
+      "opencode\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "kilo",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "kilo",
+      "Kilo\\ Gateway",
+      "api\\.kilo\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "commandcode",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "commandcode",
+      "Command\\ Code",
+      "api\\.commandcode\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "fireworks-nexus",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "fireworks\\-nexus",
+      "Fireworks\\ Nexus",
+      "api\\.fireworks\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "nvidia",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "nvidia",
+      "NVIDIA\\ NIM",
+      "integrate\\.api\\.nvidia\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "modelscope",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "modelscope",
+      "api\\-inference\\.modelscope\\.cn"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "aihubmix",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "aihubmix",
+      "aihubmix\\.com"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "pipellm",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "pipellm",
+      "api\\.pipellm\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "302ai",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "302ai",
+      "302\\.AI",
+      "api\\.302\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "cherryin",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "cherryin",
+      "open\\.cherryin\\.ai"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "yylx",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "yylx",
+      "鱼鱼连线",
+      "app\\.yylx\\.io",
+      "global\\.yylx\\.io",
+      "cn\\.yylx\\.io"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "aigocode",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "aigocode",
+      "api\\.aigocode\\.dev"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "typesafe",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "typesafe",
+      "TypeSafe\\ Jev"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "vercel-jev",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "vercel\\-jev",
+      "Jev\\ ·\\ Vercel\\ AI\\ Gateway"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "cloudflare-jev",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "cloudflare\\-jev",
+      "Cloudflare\\ Workers\\ AI\\ ·\\ Jev,\\ Clef"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "bailian-decision",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "bailian\\-decision",
+      "Bailian\\ Decision\\ Model"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "qwen-decision",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "qwen\\-decision",
+      "Qwen\\ Decision\\ Model"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  },
+  {
+    "provider": "volcengine-decision",
+    "key_type": "api_key",
+    "pattern": "(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}",
+    "confidence": 0.5,
+    "require_context": true,
+    "require_key_label": false,
+    "context_patterns": [
+      "volcengine\\-decision",
+      "Volcengine\\ Ark\\ Decision"
+    ],
+    "match_reason": "magpie_preset_context",
+    "source": "magpie"
+  }
+]

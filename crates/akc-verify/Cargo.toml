@@ -1,0 +1,17 @@
+[package]
+name = "akc-verify"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+akc-core = { path = "../akc-core" }
+akc-keyrules = { path = "../akc-keyrules" }
+chrono = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

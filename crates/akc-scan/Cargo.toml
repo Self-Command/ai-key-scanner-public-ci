@@ -1,0 +1,22 @@
+[package]
+name = "akc-scan"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+akc-classify = { path = "../akc-classify" }
+akc-core = { path = "../akc-core" }
+akc-git = { path = "../akc-git" }
+akc-gitee = { path = "../akc-gitee" }
+akc-rules = { path = "../akc-rules" }
+async-trait = { workspace = true }
+futures = { workspace = true }
+regex = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }

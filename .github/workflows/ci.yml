@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust workspace
+    runs-on: windows-latest
+    env:
+      PANEL_ALLOWED_HOSTS: api,web,localhost,127.0.0.1
+      RUST_BACKTRACE: "1"
+      CARGO_TERM_COLOR: never
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Use host stable toolchain
+        run: rustup override set stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Workspace tests
+        run: cargo test --workspace --locked
+
+  deploy:
+    name: Build and deploy production
+    needs: rust
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build API image
+        run: |
+          docker build \
+            --build-arg KINGFISHER_VERSION=v2.20.0 \
+            -t gitee-key-scan-api:latest .
+
+      - name: Build web image
+        run: |
+          docker build \
+            --build-arg API_PROXY_URL=http://api:8000 \
+            -t gitee-key-scan-web:latest \
+            panel/frontend
+
+      - name: Archive images
+        run: |
+          docker save gitee-key-scan-api:latest gitee-key-scan-web:latest \
+            | gzip -1 > /tmp/ai-key-scanner-images.tgz
+
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Copy deployment files
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          scp -i ~/.ssh/deploy_key deploy/docker-compose.yml \
+            "$DEPLOY_USER@$DEPLOY_HOST:/root/ai-key-scanner-compose.yml"
+          scp -i ~/.ssh/deploy_key deploy/remote-deploy.sh \
+            "$DEPLOY_USER@$DEPLOY_HOST:/root/ai-key-scanner-deploy.sh"
+          scp -i ~/.ssh/deploy_key deploy/nginx/key.spacedo.org.conf \
+            "$DEPLOY_USER@$DEPLOY_HOST:/root/key.spacedo.org.conf"
+          scp -i ~/.ssh/deploy_key /tmp/ai-key-scanner-images.tgz \
+            "$DEPLOY_USER@$DEPLOY_HOST:/root/ai-key-scanner-images.tgz"
+
+      - name: Deploy over SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -euo pipefail; \
+             trap 'rm -f /root/ai-key-scanner-images.tgz' EXIT; \
+             IMAGE_ARCHIVE=/root/ai-key-scanner-images.tgz \
+             bash /root/ai-key-scanner-deploy.sh"

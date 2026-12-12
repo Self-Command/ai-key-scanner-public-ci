@@ -1,0 +1,62 @@
+[package]
+name = "akc-panel"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "akc-panel"
+path = "src/bin/akc-panel.rs"
+
+[dependencies]
+akc-classify = { path = "../akc-classify" }
+akc-report = { path = "../akc-report" }
+akc-verify = { path = "../akc-verify" }
+argon2 = { workspace = true }
+async-trait = { workspace = true }
+axum = { workspace = true }
+base64 = "0.22"
+chrono = { workspace = true }
+clap = { workspace = true }
+# `rustcrypto` keeps the Fernet implementation pure Rust: the default `openssl`
+# feature would link the host OpenSSL, which the deployment image does not ship
+# (`SPEC.md` 9.3 requires 0.3.0-compatible Fernet tokens).
+fernet = { version = "0.2", default-features = false, features = ["rustcrypto"] }
+# `/api/health` reports the free bytes of the volumes holding the run data
+# (`DESIGN.md` 11).  `fs2` gives the platform `statvfs`/`GetDiskFreeSpaceEx`
+# without an `unsafe` block, which the crate forbids.
+fs2 = "0.4"
+futures = { workspace = true }
+hmac = "0.12"
+# Shared verification client: `probes::Transport` is synchronous; `ureq` is a
+# genuine blocking client with no nested Tokio runtime, so it is safe to build
+# from the async panel process and to use inside `spawn_blocking`.
+ureq = { workspace = true }
+# 0.3.0 panel database reader for `akc-panel import-legacy` (`SPEC.md` 9.3).
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+# `macros` is required by `sqlx::migrate!`, which embeds
+# crates/akc-panel/migrations into the binary (DESIGN.md 6.2).
+sqlx = { workspace = true, features = [
+    "runtime-tokio-rustls",
+    "postgres",
+    "chrono",
+    "json",
+    "uuid",
+    "migrate",
+    "macros",
+] }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+argon2 = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }
+tempfile = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+

@@ -1,0 +1,35 @@
+# API image build context (repository root). Keep this list small: only the
+# Rust workspace and its Cargo manifests are needed.
+.git
+.github
+.gitignore
+target
+**/target
+
+# Web image has its own context (panel/frontend) and .dockerignore.
+panel
+
+# Not needed to compile the two binaries.
+docs
+fixtures
+scratch
+reports
+panel-data
+tmp
+tools/kingfisher
+
+# Never copy local secrets or runtime data into an image layer.
+.env
+.env.*
+**/.env
+**/.env.*
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Local editor/OS noise.
+.idea
+.vscode
+.DS_Store
+Thumbs.db

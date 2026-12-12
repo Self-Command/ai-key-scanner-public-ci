@@ -1,0 +1,32 @@
+[package]
+name = "akc-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "akc-cli"
+path = "src/main.rs"
+
+[dependencies]
+akc-classify = { path = "../akc-classify" }
+akc-core = { path = "../akc-core" }
+async-trait = { workspace = true }
+akc-discover = { path = "../akc-discover" }
+akc-git = { path = "../akc-git" }
+akc-gitee = { path = "../akc-gitee" }
+akc-history = { path = "../akc-history" }
+akc-report = { path = "../akc-report" }
+akc-rules = { path = "../akc-rules" }
+akc-scan = { path = "../akc-scan" }
+akc-store = { path = "../akc-store" }
+chrono = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

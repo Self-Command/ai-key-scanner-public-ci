@@ -1,0 +1,298 @@
+{
+  "schema": "akc-fixture-expected-candidates/1",
+  "generated_by": "fixtures/repos/scripts/generate.sh",
+  "note": "Keys are derived at generation time from the seeds below; no full key is stored in this file.",
+  "key_derivation": {
+    "body": "first 24 lowercase hex chars of SHA-256(seed)",
+    "formula": "prefix + body",
+    "openai_prefix_parts": ["s", "k-proj-"],
+    "anthropic_prefix": "sk-ant-api03-",
+    "marker": "akcfixture"
+  },
+  "seeds": {
+    "head": "akc-fixture-v1|head-key-repo|settings",
+    "history": "akc-fixture-v1|history-key-repo|legacy-env",
+    "fake_test": "akc-fixture-v1|fake-key-repo|test-fixture",
+    "binary_node": "akc-fixture-v1|binary-large-repo|node-modules",
+    "binary_dist": "akc-fixture-v1|binary-large-repo|dist",
+    "binary_vendor": "akc-fixture-v1|binary-large-repo|vendor",
+    "binary_lock": "akc-fixture-v1|binary-large-repo|lockfile",
+    "binary_oversize": "akc-fixture-v1|binary-large-repo|oversize"
+  },
+  "repos": {
+    "clean-repo": {
+      "head": [],
+      "history": [],
+      "expected": {
+        "head_raw_candidates": 0,
+        "head_survivors": 0,
+        "history_raw_candidates": 0,
+        "history_survivors": 0
+      },
+      "fixed_commits": [
+        {
+          "date": "2026-01-05T12:00:00Z",
+          "message": "chore(fixture): scaffold clean control repo"
+        }
+      ]
+    },
+    "head-key-repo": {
+      "head": [
+        {
+          "key_ref": "head",
+          "path": "config/settings.env",
+          "line": 3,
+          "scope": "head",
+          "provider": "openai",
+          "key_type": "project_key",
+          "status": "UNVERIFIED",
+          "confidence": 0.95,
+          "match_reason": "openai_structured_prefix",
+          "reasons": []
+        }
+      ],
+      "history": [
+        {
+          "key_ref": "head",
+          "path": "config/settings.env",
+          "line": 3,
+          "scope": "head",
+          "provider": "openai",
+          "key_type": "project_key",
+          "status": "UNVERIFIED",
+          "confidence": 0.95,
+          "match_reason": "openai_structured_prefix",
+          "reasons": []
+        }
+      ],
+      "expected": {
+        "head_raw_candidates": 1,
+        "head_survivors": 1,
+        "history_raw_candidates": 1,
+        "history_survivors": 1
+      },
+      "fixed_commits": [
+        {
+          "date": "2026-01-05T12:10:00Z",
+          "message": "chore(fixture): scaffold head control repo"
+        },
+        {
+          "date": "2026-01-05T12:20:00Z",
+          "message": "feat(fixture): add synthetic head key"
+        }
+      ]
+    },
+    "history-key-repo": {
+      "head": [],
+      "history": [
+        {
+          "key_ref": "history",
+          "path": "deploy/legacy.env",
+          "line": 3,
+          "scope": "history",
+          "provider": "anthropic",
+          "key_type": "api_key",
+          "status": "UNVERIFIED",
+          "confidence": 0.95,
+          "match_reason": "anthropic_structured_prefix",
+          "reasons": [],
+          "commit_message": "feat(fixture): add legacy deployment env"
+        }
+      ],
+      "expected": {
+        "head_raw_candidates": 0,
+        "head_survivors": 0,
+        "history_raw_candidates": 1,
+        "history_survivors": 1
+      },
+      "fixed_commits": [
+        {
+          "date": "2026-01-05T12:30:00Z",
+          "message": "chore(fixture): scaffold history control repo"
+        },
+        {
+          "date": "2026-01-05T12:40:00Z",
+          "message": "feat(fixture): add legacy deployment env"
+        },
+        {
+          "date": "2026-01-05T12:50:00Z",
+          "message": "chore(fixture): remove legacy deployment env"
+        }
+      ]
+    },
+    "fake-key-repo": {
+      "head": [
+        {
+          "key_ref": "placeholder_deepseek",
+          "path": "config/example.env",
+          "line": 3,
+          "scope": "head",
+          "provider": "deepseek",
+          "key_type": "api_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.65,
+          "match_reason": "generic_sk_with_deepseek_context",
+          "reasons": ["placeholder_word:dummy"]
+        },
+        {
+          "key_ref": "placeholder_openai",
+          "path": "docs/provisioning.md",
+          "line": 5,
+          "scope": "head",
+          "provider": "openai",
+          "key_type": "legacy_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.6,
+          "match_reason": "generic_sk_with_openai_context",
+          "reasons": ["placeholder_word:your"]
+        },
+        {
+          "key_ref": "placeholder_anthropic",
+          "path": "fixtures/placeholder.txt",
+          "line": 1,
+          "scope": "head",
+          "provider": "anthropic",
+          "key_type": "api_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.95,
+          "match_reason": "anthropic_structured_prefix",
+          "reasons": ["placeholder_word:placeholder"]
+        },
+        {
+          "key_ref": "fake_test",
+          "path": "tests/fixtures/sample.ts",
+          "line": 2,
+          "scope": "head",
+          "provider": "anthropic",
+          "key_type": "api_key",
+          "status": "UNVERIFIED",
+          "confidence": 0.65,
+          "confidence_penalty": 0.3,
+          "match_reason": "anthropic_structured_prefix",
+          "reasons": ["test_fixture_path"]
+        }
+      ],
+      "history": [
+        {
+          "key_ref": "placeholder_deepseek",
+          "path": "config/example.env",
+          "line": 3,
+          "scope": "head",
+          "provider": "deepseek",
+          "key_type": "api_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.65,
+          "match_reason": "generic_sk_with_deepseek_context",
+          "reasons": ["placeholder_word:dummy"]
+        },
+        {
+          "key_ref": "placeholder_openai",
+          "path": "docs/provisioning.md",
+          "line": 5,
+          "scope": "head",
+          "provider": "openai",
+          "key_type": "legacy_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.6,
+          "match_reason": "generic_sk_with_openai_context",
+          "reasons": ["placeholder_word:your"]
+        },
+        {
+          "key_ref": "placeholder_anthropic",
+          "path": "fixtures/placeholder.txt",
+          "line": 1,
+          "scope": "head",
+          "provider": "anthropic",
+          "key_type": "api_key",
+          "status": "PLACEHOLDER",
+          "confidence": 0.95,
+          "match_reason": "anthropic_structured_prefix",
+          "reasons": ["placeholder_word:placeholder"]
+        },
+        {
+          "key_ref": "fake_test",
+          "path": "tests/fixtures/sample.ts",
+          "line": 2,
+          "scope": "head",
+          "provider": "anthropic",
+          "key_type": "api_key",
+          "status": "UNVERIFIED",
+          "confidence": 0.65,
+          "confidence_penalty": 0.3,
+          "match_reason": "anthropic_structured_prefix",
+          "reasons": ["test_fixture_path"]
+        }
+      ],
+      "expected": {
+        "head_raw_candidates": 4,
+        "head_survivors": 1,
+        "history_raw_candidates": 4,
+        "history_survivors": 1
+      },
+      "fixed_commits": [
+        {
+          "date": "2026-01-05T13:00:00Z",
+          "message": "chore(fixture): add placeholder and test-fixture samples"
+        }
+      ]
+    },
+    "binary-large-repo": {
+      "head": [],
+      "history": [],
+      "expected": {
+        "head_raw_candidates": 0,
+        "head_survivors": 0,
+        "history_raw_candidates": 0,
+        "history_survivors": 0
+      },
+      "skipped": [
+        {
+          "path": "node_modules/example-package/index.js",
+          "line": 2,
+          "reason": "path:node_modules"
+        },
+        {
+          "path": "node_modules/example-package/package.json",
+          "line": null,
+          "reason": "path:node_modules"
+        },
+        {
+          "path": "dist/bundle.js",
+          "line": 2,
+          "reason": "path:dist"
+        },
+        {
+          "path": "vendor/lib/config.env",
+          "line": 2,
+          "reason": "path:vendor"
+        },
+        {
+          "path": "package-lock.json",
+          "line": 4,
+          "reason": "filename:lockfile"
+        },
+        {
+          "path": "assets/logo.png",
+          "line": null,
+          "reason": "extension:binary"
+        },
+        {
+          "path": "assets/archive.bin",
+          "line": null,
+          "reason": "extension:binary"
+        },
+        {
+          "path": "big/oversize.txt",
+          "line": 2,
+          "reason": "size:>2MiB"
+        }
+      ],
+      "fixed_commits": [
+        {
+          "date": "2026-01-05T13:10:00Z",
+          "message": "chore(fixture): add binary and oversized samples"
+        }
+      ]
+    }
+  }
+}

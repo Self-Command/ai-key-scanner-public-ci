@@ -1,0 +1,11 @@
+[package]
+name = "akc-classify"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+akc-core = { path = "../akc-core" }
+regex = { workspace = true }
+serde = { workspace = true }
