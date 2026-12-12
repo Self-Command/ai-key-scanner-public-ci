@@ -554,6 +554,15 @@ impl PipelineConfig {
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
+    fn remaining_run_s(&self) -> u64 {
+        self.run_deadline.map_or(0, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .as_secs()
+                .max(1)
+        })
+    }
+
     /// Plant synthetic canary keys so matches are flagged `is_canary`.
     #[must_use]
     pub fn with_canary_keys<I, S>(mut self, keys: I) -> Self
@@ -1182,6 +1191,7 @@ where
         max_repos: budget,
         target_success: config.params.target_success,
         max_rounds: 0,
+        max_run_s: config.remaining_run_s(),
         gate: GateConfig {
             since_days: config.params.since_days,
             created_after: config.params.created_after.clone(),

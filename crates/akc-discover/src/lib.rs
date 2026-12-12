@@ -53,7 +53,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use akc_core::config;
 use akc_core::models::RepoInfo;
@@ -108,6 +108,11 @@ pub const LIVE_WIDGET_SOURCE: &str = "live_widget";
 pub const LIVE_REPO_ID_SOURCE: &str = "live_repo_id";
 /// Source written for the sequential range channel.
 pub const RANGE_SOURCE: &str = "range";
+
+/// Calibrated Gitee repository-id floor for the recent keyword window.
+/// Repository ids grow monotonically, so this cheaply avoids detail calls for
+/// clearly old results before the exact `created_at` check.
+const KEYWORD_REPO_ID_FLOOR: i64 = 51_530_000;
 
 /// Errors returned by the discovery layer.
 #[derive(Debug, Error)]
@@ -637,6 +642,8 @@ pub struct DiscoveryConfig {
     pub target_success: u32,
     /// Optional cap on scheduling rounds; 0 means unlimited.
     pub max_rounds: u32,
+    /// Maximum wall-clock seconds for discovery; 0 means unlimited.
+    pub max_run_s: u64,
     /// Repository gate.
     pub gate: GateConfig,
     /// Scanner mode (`head` / `full-history`) included in the context signature.
@@ -666,6 +673,7 @@ impl Default for DiscoveryConfig {
             max_repos: config::DEFAULT_MAX_REPOS,
             target_success: 0,
             max_rounds: 0,
+            max_run_s: 0,
             mode: DiscoveryMode::Keyword,
             gate: GateConfig::default(),
             scan_mode: "head".to_owned(),
@@ -1315,6 +1323,13 @@ impl Discoverer {
         let mut last_replenish_round: u32 = 0;
         let mut rounds: u32 = 0;
         let started_at = Instant::now();
+        let max_run_s = self.config.max_run_s;
+        let discovery_deadline_reached =
+            || max_run_s > 0 && started_at.elapsed().as_secs() >= max_run_s;
+        let discovery_remaining = || {
+            (max_run_s > 0)
+                .then(|| Duration::from_secs(max_run_s).saturating_sub(started_at.elapsed()))
+        };
         engine.set_context_signature(keyword_context_signature(
             &self.config,
             gate.config(),
@@ -1353,6 +1368,9 @@ impl Discoverer {
         );
 
         let mut terminal_reason = 'discovery: loop {
+            if discovery_deadline_reached() {
+                break 'discovery "run_deadline_reached".to_owned();
+            }
             if max_rounds > 0 && rounds >= max_rounds {
                 break 'discovery "max_rounds_reached".to_owned();
             }
@@ -1411,6 +1429,9 @@ impl Discoverer {
             let mut round_progress = false;
             let mut batch_new = 0_u64;
             for query in batch {
+                if discovery_deadline_reached() {
+                    break 'discovery "run_deadline_reached".to_owned();
+                }
                 if let Some(reason) = stop_reason(stats.discovered) {
                     break 'discovery reason;
                 }
@@ -1436,20 +1457,53 @@ impl Discoverer {
                     .min(engine.suggest_pages(&query, options.pages))
                     .max(1);
                 let start_page = engine.page_cursor(&query, page_limit);
+                let pages: Vec<u32> = (start_page..=page_limit).collect();
+                stats.widget_requests += u64::try_from(pages.len()).unwrap_or(u64::MAX);
+                stats.requests += u64::try_from(pages.len()).unwrap_or(u64::MAX);
+                let page_results = {
+                    let search = search;
+                    let query_text = query.clone();
+                    let sort_by_f = options.sort_by_f.clone();
+                    let futures = pages.iter().copied().map(|page| {
+                        let query_text = query_text.clone();
+                        let sort_by_f = sort_by_f.clone();
+                        let widget_query = WidgetQuery::new(query_text.as_str())
+                            .page(page)
+                            .size(options.page_size)
+                            .sort_by_f(sort_by_f)
+                            .query_id(options.query_id);
+                        async move {
+                            let result = search.search_widget(&widget_query).await;
+                            (page, result)
+                        }
+                    });
+                    let page_fetch = futures::stream::iter(futures)
+                        .buffered(pages.len().min(4).max(1))
+                        .collect::<Vec<_>>();
+                    match discovery_remaining() {
+                        Some(remaining) => {
+                            match tokio::time::timeout(remaining, page_fetch).await {
+                                Ok(results) => results,
+                                Err(_) => {
+                                    engine.record_run(&query, query_new);
+                                    break 'discovery "run_deadline_reached".to_owned();
+                                }
+                            }
+                        }
+                        None => page_fetch.await,
+                    }
+                };
                 let mut last_page_with_hits = 0_u32;
-                'pages: for page in start_page..=page_limit {
+                'pages: for (page, result) in page_results {
+                    if discovery_deadline_reached() {
+                        engine.record_run(&query, query_new);
+                        break 'discovery "run_deadline_reached".to_owned();
+                    }
                     if let Some(reason) = stop_reason(stats.discovered) {
                         engine.record_run(&query, query_new);
                         break 'discovery reason;
                     }
-                    let widget_query = WidgetQuery::new(query.as_str())
-                        .page(page)
-                        .size(options.page_size)
-                        .sort_by_f(options.sort_by_f.clone())
-                        .query_id(options.query_id);
-                    stats.widget_requests += 1;
-                    stats.requests += 1;
-                    let hits = match search.search_widget(&widget_query).await {
+                    let hits = match result {
                         Ok(hits) => {
                             query_observed = true;
                             hits
@@ -1465,9 +1519,13 @@ impl Discoverer {
                                 error = %error,
                                 "widget search failed"
                             );
-                            break;
+                            continue;
                         }
                     };
+                    if discovery_deadline_reached() {
+                        engine.record_run(&query, query_new);
+                        break 'discovery "run_deadline_reached".to_owned();
+                    }
                     if hits.is_empty() {
                         break;
                     }
@@ -1493,12 +1551,14 @@ impl Discoverer {
                             .unwrap_or(i64::MAX),
                     );
                     let mut candidates: Vec<(String, bool)> = Vec::new();
+                    let mut page_seen: HashSet<String> = HashSet::new();
                     for hit in hits {
                         if hit.full_name.is_empty() {
                             continue;
                         }
                         let age_would_drop = hit_age_is_older(&hit, cutoff, prefilter_margin);
-                        if !seen.insert(hit.full_name.to_lowercase()) {
+                        let hit_key = hit.full_name.to_lowercase();
+                        if seen.contains(&hit_key) || !page_seen.insert(hit_key) {
                             stats.duplicates += 1;
                             continue;
                         }
@@ -1530,6 +1590,18 @@ impl Discoverer {
                                     continue;
                                 }
                             }
+                        }
+                        if self.config.engine.prefilter_mode == KeywordPrefilterMode::StrictAge
+                            && gate.config().since_days <= 30
+                            && hit
+                                .repo_id
+                                .is_some_and(|repo_id| repo_id < KEYWORD_REPO_ID_FLOOR)
+                        {
+                            *stats
+                                .prefiltered
+                                .entry("repo_id_floor".to_owned())
+                                .or_default() += 1;
+                            continue;
                         }
                         candidates.push((hit.full_name, age_would_drop));
                     }
@@ -1567,6 +1639,10 @@ impl Discoverer {
                         futures::stream::iter(detail_futures).buffer_unordered(worker_limit);
                     futures::pin_mut!(details);
                     while let Some((full_name, age_would_drop, result)) = details.next().await {
+                        if discovery_deadline_reached() {
+                            engine.record_run(&query, query_new);
+                            break 'discovery "run_deadline_reached".to_owned();
+                        }
                         stats.detail_requests += 1;
                         stats.requests += 1;
                         if !observer(DiscoveryEvent::Progress(discovery_progress(
@@ -1607,10 +1683,12 @@ impl Discoverer {
                             continue;
                         }
                         let detail_key = meta.full_name.to_lowercase();
-                        if detail_key != full_name.to_lowercase() && !seen.insert(detail_key) {
+                        if detail_key != full_name.to_lowercase() && seen.contains(&detail_key) {
                             stats.duplicates += 1;
                             continue;
                         }
+                        seen.insert(full_name.to_lowercase());
+                        seen.insert(detail_key);
                         let repo = repo_from_meta(&meta, KEYWORD_SOURCE, &query);
                         let gate_decision = gate.evaluate(&repo);
                         if age_would_drop {
@@ -1801,7 +1879,7 @@ impl Discoverer {
 
         if !matches!(
             terminal_reason.as_str(),
-            "target_reached" | "max_repos_reached" | "consumer_stopped"
+            "target_reached" | "max_repos_reached" | "consumer_stopped" | "run_deadline_reached"
         ) {
             for item in std::mem::take(&mut acceptor.deferred) {
                 if stop_reason(stats.discovered).is_some() {
@@ -1830,10 +1908,14 @@ impl Discoverer {
 
         if self.config.engine.coverage_mode == CoverageMode::CoverageFirst
             && terminal_reason != "consumer_stopped"
+            && terminal_reason != "run_deadline_reached"
         {
             let budget = u64::from(self.config.engine.coverage_budget_queries);
             let mut cooling_rounds = 0_u32;
             let coverage_reason = 'coverage: loop {
+                if discovery_deadline_reached() {
+                    break "run_deadline_reached".to_owned();
+                }
                 if engine.coverage_pending() == 0 {
                     break "coverage_complete".to_owned();
                 }
@@ -1854,6 +1936,9 @@ impl Discoverer {
                 }
                 cooling_rounds = 0;
                 for query in batch {
+                    if discovery_deadline_reached() {
+                        break 'coverage "run_deadline_reached".to_owned();
+                    }
                     if stats.coverage_queries >= budget {
                         break 'coverage "coverage_budget_exhausted".to_owned();
                     }
@@ -1867,6 +1952,9 @@ impl Discoverer {
                         .max(1);
                     let mut observed = false;
                     for page in 1..=page_limit {
+                        if discovery_deadline_reached() {
+                            break 'coverage "run_deadline_reached".to_owned();
+                        }
                         let widget_query = WidgetQuery::new(query.as_str())
                             .page(page)
                             .size(options.page_size)
@@ -1891,6 +1979,9 @@ impl Discoverer {
                                 }
                                 break;
                             }
+                        }
+                        if discovery_deadline_reached() {
+                            break 'coverage "run_deadline_reached".to_owned();
                         }
                         if !observer(DiscoveryEvent::Progress(discovery_progress(
                             &stats,
@@ -2544,6 +2635,7 @@ impl AutoRun<'_> {
                 self.stats.hits += hits.len() as u64;
                 self.emit_progress(observer, "widget", channel, query, page);
                 let mut candidates = Vec::new();
+                let mut page_seen: HashSet<String> = HashSet::new();
                 for hit in hits {
                     if hit.full_name.is_empty() {
                         continue;
@@ -2556,7 +2648,7 @@ impl AutoRun<'_> {
                         continue;
                     }
                     let key = hit.full_name.to_lowercase();
-                    if !self.seen.insert(key) {
+                    if self.seen.contains(&key) || !page_seen.insert(key) {
                         self.stats.duplicates += 1;
                         continue;
                     }
@@ -2583,10 +2675,12 @@ impl AutoRun<'_> {
                         }
                     };
                     let detail_key = meta.full_name.to_lowercase();
-                    if detail_key != full_name.to_lowercase() && !self.seen.insert(detail_key) {
+                    if detail_key != full_name.to_lowercase() && self.seen.contains(&detail_key) {
                         self.stats.duplicates += 1;
                         continue;
                     }
+                    self.seen.insert(full_name.to_lowercase());
+                    self.seen.insert(detail_key);
                     if !self
                         .install_meta(meta, query.clone(), channel, observer)
                         .await
@@ -2835,12 +2929,13 @@ impl AutoRun<'_> {
             ..PageActivity::default()
         };
         let mut candidates = Vec::new();
+        let mut page_seen: HashSet<String> = HashSet::new();
         for hit in hits {
             if hit.full_name.is_empty() {
                 continue;
             }
             let key = hit.full_name.to_lowercase();
-            if !self.seen.insert(key) {
+            if self.seen.contains(&key) || !page_seen.insert(key) {
                 self.stats.duplicates += 1;
                 continue;
             }
@@ -2867,10 +2962,12 @@ impl AutoRun<'_> {
                 }
             };
             let detail_key = meta.full_name.to_lowercase();
-            if detail_key != full_name.to_lowercase() && !self.seen.insert(detail_key) {
+            if detail_key != full_name.to_lowercase() && self.seen.contains(&detail_key) {
                 self.stats.duplicates += 1;
                 continue;
             }
+            self.seen.insert(full_name.to_lowercase());
+            self.seen.insert(detail_key);
             let before = self.stats.discovered;
             if !self
                 .install_meta(meta, query.to_owned(), KEYWORD_SOURCE, observer)

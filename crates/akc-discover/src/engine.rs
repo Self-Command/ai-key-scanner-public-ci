@@ -9,7 +9,9 @@
 //!
 //! A round asks [`KeywordEngine::next_batch`] for up to `batch_size` queries:
 //!
-//! 1. Queries still unseen from the custom/priority pack come first.
+//! 1. In target-first mode, the cold quota is bounded so observed queries can
+//!    still exploit measured yield in the same batch. Coverage-first mode
+//!    dedicates the batch to unseen queries.
 //! 2. Known queries are sorted by [`QueryStat::quality_score`] and fill the
 //!    exploitation slots.
 //! 3. Unseen queries fill `round(size * explore_ratio)` exploration slots.
@@ -415,7 +417,7 @@ impl Default for KeywordEngineConfig {
             batch_size: 8,
             probe_pages: 2,
             explore_ratio: 0.3,
-            cold_ratio: 0.5,
+            cold_ratio: 0.35,
             word_coverage: true,
             fair_ratio: 0.35,
             repeat_gap_rounds: 2,
@@ -1392,6 +1394,7 @@ impl KeywordEngine {
         if eligible.is_empty() {
             return Vec::new();
         }
+        let has_observed = eligible.iter().any(|query| !self.is_cold_in_context(query));
 
         let cold: Vec<String> = eligible
             .iter()
@@ -1406,8 +1409,8 @@ impl KeywordEngine {
 
         let cold_quota = if cold.is_empty() {
             0
-        } else if self.config.bootstrap_coverage
-            || self.config.coverage_mode == CoverageMode::CoverageFirst
+        } else if self.config.coverage_mode == CoverageMode::CoverageFirst
+            || (self.config.bootstrap_coverage && !self.config.word_coverage)
         {
             size
         } else {
@@ -1438,7 +1441,7 @@ impl KeywordEngine {
 
         extend_unique(&mut batch, &seen_by_score, size);
 
-        if batch.len() < size {
+        if batch.len() < size && !has_observed {
             extend_unique(&mut batch, &cold_rotated, size);
         }
         if batch.len() < size {
@@ -1475,7 +1478,6 @@ impl KeywordEngine {
         if eligible.is_empty() {
             return Vec::new();
         }
-
         let mut batch = Vec::new();
         let mut probe: Vec<String> = eligible
             .iter()
@@ -1503,11 +1505,16 @@ impl KeywordEngine {
             .filter(|query| self.is_cold_in_context(query))
             .cloned()
             .collect();
+        let seen: Vec<String> = eligible
+            .iter()
+            .filter(|query| !self.is_cold_in_context(query))
+            .cloned()
+            .collect();
         let cold = self.order_cold_round_robin(cold);
         let cold_quota = if cold.is_empty() {
             0
-        } else if self.config.bootstrap_coverage
-            || self.config.coverage_mode == CoverageMode::CoverageFirst
+        } else if self.config.coverage_mode == CoverageMode::CoverageFirst
+            || (self.config.bootstrap_coverage && !self.config.word_coverage)
         {
             size
         } else {
@@ -1517,12 +1524,11 @@ impl KeywordEngine {
         };
         extend_balanced_unique(&mut batch, &cold, cold_quota);
 
-        // During the first pass, a short cold queue must return immediately
-        // rather than being padded with already-observed queries.  Otherwise
-        // the final partial batch can revisit old words before the last new
-        // words have been observed.
-        if (self.config.bootstrap_coverage
-            || self.config.coverage_mode == CoverageMode::CoverageFirst)
+        // Coverage-first (and cluster bootstrap) must return immediately from
+        // a short cold queue so the final partial batch observes the remaining
+        // words before revisiting already-observed queries.
+        if (self.config.coverage_mode == CoverageMode::CoverageFirst
+            || (self.config.bootstrap_coverage && !self.config.word_coverage))
             && !cold.is_empty()
         {
             batch.truncate(size);
@@ -1541,7 +1547,7 @@ impl KeywordEngine {
             .max(1)
             .min(size);
         let fair_window = self.effective_query_fair_window(eligible.len());
-        let mut fair: Vec<String> = eligible
+        let mut fair: Vec<String> = seen
             .iter()
             .filter(|query| !batch.contains(*query))
             .cloned()
@@ -1558,7 +1564,8 @@ impl KeywordEngine {
             extend_balanced_unique(&mut batch, &fair, fair_slots.min(1));
         }
 
-        let mut score: Vec<String> = eligible
+        let score_pool = if seen.is_empty() { &eligible } else { &seen };
+        let mut score: Vec<String> = score_pool
             .iter()
             .filter(|query| !batch.contains(*query))
             .cloned()
@@ -1577,9 +1584,7 @@ impl KeywordEngine {
             extend_balanced_unique(&mut batch, &fair, size);
         }
         if batch.len() < size {
-            let mut all = eligible;
-            all.sort_by(|left, right| self.compare_query_debt(left, right, now));
-            extend_balanced_unique(&mut batch, &all, size);
+            extend_balanced_unique(&mut batch, &cold, size);
         }
         batch.truncate(size);
         for query in &batch {
@@ -1636,8 +1641,8 @@ impl KeywordEngine {
             .collect();
         let cold_quota = if cold.is_empty() {
             0
-        } else if self.config.bootstrap_coverage
-            || self.config.coverage_mode == CoverageMode::CoverageFirst
+        } else if self.config.coverage_mode == CoverageMode::CoverageFirst
+            || (self.config.bootstrap_coverage && !self.config.word_coverage)
         {
             size
         } else {
@@ -2664,10 +2669,16 @@ impl KeywordEngine {
 
     /// Number of widget pages worth requesting for `query`.
     pub fn suggest_pages(&self, query: &str, default: u32) -> u32 {
-        self.state
-            .stats
-            .get(query)
-            .map_or(default, QueryStat::suggested_pages)
+        self.state.stats.get(query).map_or_else(
+            || self.config.probe_pages.min(default),
+            |stat| {
+                if stat.runs == 0 {
+                    self.config.probe_pages.min(default)
+                } else {
+                    stat.suggested_pages()
+                }
+            },
+        )
     }
 
     /// Whether `query` is in a barren run window.

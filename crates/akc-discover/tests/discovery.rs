@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use akc_discover::{
     AutoConfig, CoverageMode, DiscoverError, Discoverer, DiscoveryChannel, DiscoveryEvent,
@@ -14,6 +15,30 @@ use akc_gitee::{GiteeClient, GiteeConfig, WidgetHit, WidgetQuery};
 use chrono::Utc;
 
 use common::{MockSearch, discovery_config, repo_meta, widget_hit, widget_hit_with_push};
+
+#[tokio::test]
+async fn keyword_discovery_honors_the_wall_clock_deadline() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| {
+            std::thread::sleep(Duration::from_millis(1_200));
+            Ok(vec![widget_hit("acme/a")])
+        },
+        |name: &str| Ok(repo_meta(name)),
+    );
+    let mut config = discovery_config(&["alpha", "beta"]);
+    config.max_repos = 10;
+    config.max_run_s = 1;
+    config.engine.batch_size = 2;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("discovery deadline");
+
+    assert_eq!(outcome.stats.terminal_reason, "run_deadline_reached");
+    assert_eq!(outcome.stats.widget_requests, 1);
+    assert_eq!(outcome.stats.detail_requests, 0);
+}
 
 #[tokio::test]
 async fn target_success_stops_immediately() {

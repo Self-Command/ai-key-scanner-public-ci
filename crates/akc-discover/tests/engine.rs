@@ -493,6 +493,44 @@ fn target_first_keeps_cold_and_high_yield_traffic_in_the_same_run() {
 }
 
 #[test]
+fn target_first_word_coverage_does_not_repeat_a_full_cold_batch() {
+    let seed: Vec<String> = (0..100).map(|index| format!("q{index:03}")).collect();
+    let seed_refs: Vec<&str> = seed.iter().map(String::as_str).collect();
+    let mut config = engine_config(&seed_refs);
+    config.batch_size = 8;
+    config.cold_ratio = 0.35;
+    config.fair_ratio = 0.35;
+    config.word_coverage = true;
+    config.bootstrap_coverage = true;
+    config.coverage_mode = CoverageMode::TargetFirst;
+    config.repeat_gap_rounds = 2;
+    config.barren_rounds = 100;
+    let mut engine = KeywordEngine::new(config);
+
+    let first = engine.next_batch();
+    assert_eq!(first.len(), 8);
+    for query in &first {
+        engine.record_run(query, u64::from(query == "q000") * 5);
+    }
+
+    let second = engine.next_batch();
+    assert_eq!(second.len(), 8);
+    assert!(second.contains(&"q000".to_owned()), "{second:?}");
+    let cold_in_second = second
+        .iter()
+        .filter(|query| {
+            engine
+                .context_stat(query)
+                .is_none_or(|stat| stat.observed == 0)
+        })
+        .count();
+    assert!(
+        cold_in_second <= 3,
+        "target_first let cold queries take {cold_in_second}/8 slots: {second:?}"
+    );
+}
+
+#[test]
 fn fairness_window_forces_old_low_yield_clusters_ahead_of_exploit() {
     let seed: Vec<String> = (0..60).map(|index| format!("f{index:03}")).collect();
     let seed_refs: Vec<&str> = seed.iter().map(String::as_str).collect();
