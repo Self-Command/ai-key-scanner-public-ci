@@ -92,7 +92,6 @@ pub const DISCOVERY_QUEUE_CAPACITY: usize = 64;
 const CLEANUP_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 const FAMILY_MAX_INFLIGHT: u32 = 2;
-const FAMILY_ADMITTED_PER_BATCH: u32 = 2;
 const FAMILY_TIMEOUT_LIMIT: u32 = 2;
 const FAMILY_BLOCK_ROUNDS: u64 = 16;
 const FAMILY_FAILURE_WINDOW: usize = 8;
@@ -199,8 +198,7 @@ impl FamilyGate {
             return false;
         }
         let outstanding = inner.outstanding.get(&key).copied().unwrap_or(0);
-        let admitted = inner.admitted_round.get(&key).copied().unwrap_or(0);
-        if outstanding >= FAMILY_MAX_INFLIGHT || admitted >= FAMILY_ADMITTED_PER_BATCH {
+        if outstanding >= FAMILY_MAX_INFLIGHT {
             return false;
         }
         *inner.outstanding.entry(key.clone()).or_default() += 1;
@@ -1081,12 +1079,17 @@ where
     let shared_state_path = (!config.params.keyword_stats_path.trim().is_empty())
         .then(|| PathBuf::from(config.params.keyword_stats_path.trim()));
     let run_snapshot_path = config.out_dir.join(KEYWORD_ENGINE_FILE);
-    let pre_admission_skip = match state.as_ref() {
+    let mut pre_admission_skip = match state.as_ref() {
         Some(store) => store
             .blocked_failed_names(config.params.retry_failed)
             .unwrap_or_default(),
         None => HashSet::new(),
     };
+    if let Some(store) = state.as_ref()
+        && let Ok(covered) = store.covered_names(config.scan_mode)
+    {
+        pre_admission_skip.extend(covered);
+    }
     let mut engine = load_keyword_engine(
         engine_config.clone(),
         shared_state_path.as_deref(),
@@ -1510,7 +1513,8 @@ impl Admission {
             self.target_hit = target_hit;
             return Ok(AdmissionDecision::Stop);
         }
-        if !self.enqueued.insert(repo.full_name.to_lowercase()) {
+        let repo_key = repo.full_name.to_lowercase();
+        if self.enqueued.contains(&repo_key) {
             self.emit_skip(
                 &repo,
                 "duplicate",
@@ -1560,9 +1564,9 @@ impl Admission {
             .or_else(|| repo.metadata_str("query"))
             .unwrap_or_default()
             .to_owned();
-        if !self
+        if self
             .family_gate
-            .try_admit(&discovery_query, self.family_gate.round())
+            .is_blocked(&discovery_query, self.family_gate.round())
         {
             self.skipped += 1;
             self.emit_skip(
@@ -1571,6 +1575,16 @@ impl Admission {
                 format!("family admission is blocked for `{discovery_query}`"),
             )?;
             return Ok(AdmissionDecision::Skipped);
+        }
+        while !self
+            .family_gate
+            .try_admit(&discovery_query, self.family_gate.round())
+        {
+            if self.stop.load(Ordering::SeqCst) || self.config.deadline_reached() {
+                self.deadline_hit = self.config.deadline_reached();
+                return Ok(AdmissionDecision::Stop);
+            }
+            thread::sleep(Duration::from_millis(25));
         }
         if let Some(store) = &self.state {
             store.add_repo(&repo)?;
@@ -1618,6 +1632,7 @@ impl Admission {
             }
             match self.sender.try_send(queued) {
                 Ok(()) => {
+                    self.enqueued.insert(repo_key);
                     self.accepted = ordinal;
                     self.accepted_count.fetch_add(1, Ordering::SeqCst);
                     return Ok(AdmissionDecision::Enqueued);

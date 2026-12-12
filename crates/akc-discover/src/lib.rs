@@ -1266,15 +1266,24 @@ impl Discoverer {
             ));
         }
         let options = self.config.search.normalized()?;
+        let target = u64::from(self.config.target_success);
         let mut detail_budget = if options.detail_budget == 0 {
             usize::MAX
         } else {
-            options.detail_budget
+            // A 500-repository target cannot be supplied by the old fixed
+            // 1,500-detail budget once covered/gated candidates are removed.
+            // Keep the panel value as a lower bound, but make the budget
+            // proportional to a realistic target (20 detail attempts per
+            // successful repository). The actual admission rate still decides
+            // whether the run is feasible.
+            let target_floor = usize::try_from(target)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(20);
+            options.detail_budget.max(target_floor)
         };
         let mut gate = RepoGate::new(self.config.gate.clone())?;
         let search: &dyn RepoSearch = &*self.search;
         let completed = self.completed.take();
-        let target = u64::from(self.config.target_success);
         let max_repos = u64::from(self.config.max_repos);
         let max_rounds = self.config.max_rounds;
         let state_path = self.config.state_path.clone();
@@ -1407,6 +1416,10 @@ impl Discoverer {
                 }
                 stats.queries_run += 1;
                 let mut query_new: u64 = 0;
+                let mut query_rejections: u64 = 0;
+                let accepted_before = accepted
+                    .as_ref()
+                    .map_or(stats.admitted, |counter| counter.load(Ordering::Relaxed));
                 let mut query_observed = false;
                 let mut query_search_error = false;
                 let page_budget = if self.config.engine.coverage_mode == CoverageMode::CoverageFirst
@@ -1424,7 +1437,7 @@ impl Discoverer {
                     .max(1);
                 let start_page = engine.page_cursor(&query, page_limit);
                 let mut last_page_with_hits = 0_u32;
-                for page in start_page..=page_limit {
+                'pages: for page in start_page..=page_limit {
                     if let Some(reason) = stop_reason(stats.discovered) {
                         engine.record_run(&query, query_new);
                         break 'discovery reason;
@@ -1550,7 +1563,8 @@ impl Discoverer {
                                 let result = search.repo_detail(&full_name).await;
                                 (full_name, age_would_drop, result)
                             });
-                    let details = futures::stream::iter(detail_futures).buffered(worker_limit);
+                    let details =
+                        futures::stream::iter(detail_futures).buffer_unordered(worker_limit);
                     futures::pin_mut!(details);
                     while let Some((full_name, age_would_drop, result)) = details.next().await {
                         stats.detail_requests += 1;
@@ -1575,6 +1589,7 @@ impl Discoverer {
                                 stats.errors += 1;
                                 stats.detail_errors += 1;
                                 record_search_error(&mut stats, &error);
+                                seen.remove(&full_name.to_lowercase());
                                 if age_would_drop {
                                     stats.shadow_age_unchecked =
                                         stats.shadow_age_unchecked.saturating_add(1);
@@ -1610,42 +1625,62 @@ impl Discoverer {
                         match gate_decision {
                             GateDecision::Accept => {
                                 let admission = acceptor.admit(&repo, &query, &mut stats).await;
-                                if matches!(admission, RepoAdmission::Reject) {
-                                    engine.record_keyword_rejection(&query);
-                                }
                                 match admission {
                                     RepoAdmission::Accept => {
-                                        engine.record_keyword_accept(&query);
-                                        stats.discovered += 1;
-                                        batch_new = batch_new.saturating_add(1);
-                                        if accepted.is_none() {
-                                            stats.admitted = stats.discovered;
-                                        }
-                                        query_new += 1;
-                                        round_progress = true;
+                                        stats.discovered = stats.discovered.saturating_add(1);
+                                        let before =
+                                            accepted.as_ref().map_or(stats.admitted, |counter| {
+                                                counter.load(Ordering::Relaxed)
+                                            });
+                                        let repo_key = repo.full_name.to_lowercase();
                                         let discovered = DiscoveredRepo {
                                             repo,
                                             query: query.clone(),
                                             source: KEYWORD_SOURCE.to_owned(),
                                         };
-                                        engine.add_context_repo(context_repo(&discovered.repo));
-                                        repos.push(discovered.clone());
-                                        if !observer(DiscoveryEvent::Repo(discovered)) {
+                                        let observed =
+                                            observer(DiscoveryEvent::Repo(discovered.clone()));
+                                        let admitted = accepted.as_ref().is_none_or(|counter| {
+                                            counter.load(Ordering::Relaxed) > before
+                                        });
+                                        if admitted {
+                                            let delta = if let Some(repo) = &accepted {
+                                                repo.load(Ordering::Relaxed).saturating_sub(before)
+                                            } else {
+                                                1
+                                            };
+                                            query_new = query_new.saturating_add(delta);
+                                            batch_new = batch_new.saturating_add(delta);
+                                            round_progress = true;
+                                            engine.add_context_repo(context_repo(&discovered.repo));
+                                            repos.push(discovered);
+                                            if let Some(counter) = &accepted {
+                                                stats.admitted = counter.load(Ordering::Relaxed);
+                                            } else {
+                                                stats.admitted = stats.discovered;
+                                            }
+                                        } else {
+                                            seen.remove(&repo_key);
+                                            query_rejections = query_rejections.saturating_add(1);
+                                        }
+                                        if !observed {
                                             engine.record_run(&query, query_new);
                                             break 'discovery "consumer_stopped".to_owned();
-                                        }
-                                        if let Some(counter) = &accepted {
-                                            stats.admitted = counter.load(Ordering::Relaxed);
                                         }
                                         if let Some(reason) = stop_reason(stats.discovered) {
                                             engine.record_run(&query, query_new);
                                             break 'discovery reason;
                                         }
                                     }
-                                    RepoAdmission::DeferFallback | RepoAdmission::Reject => {}
+                                    RepoAdmission::DeferFallback => {}
+                                    RepoAdmission::Reject => {
+                                        query_rejections = query_rejections.saturating_add(1);
+                                        engine.record_keyword_rejection(&query);
+                                    }
                                 }
                             }
                             GateDecision::Reject(reason) => {
+                                query_rejections = query_rejections.saturating_add(1);
                                 if reason == GateReason::TooOld {
                                     seen.remove(&repo.full_name.to_lowercase());
                                 }
@@ -1653,7 +1688,23 @@ impl Discoverer {
                                 record_gate_rejection(&mut stats, reason);
                             }
                         }
+                        let abort_threshold = if query_new > 0 { 12 } else { 6 };
+                        if query_rejections >= abort_threshold {
+                            *stats
+                                .prefiltered
+                                .entry("query_abort_after_rejections".to_owned())
+                                .or_default() += 1;
+                            break 'pages;
+                        }
                     }
+                }
+                if let Some(counter) = &accepted {
+                    query_new = counter
+                        .load(Ordering::Relaxed)
+                        .saturating_sub(accepted_before);
+                }
+                for _ in 0..query_new {
+                    engine.record_keyword_accept(&query);
                 }
                 if query_observed {
                     engine.advance_page_cursor(

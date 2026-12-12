@@ -418,6 +418,30 @@ impl StateStore {
         Ok(names)
     }
 
+    /// Repositories that already completed the requested scan scope.
+    ///
+    /// This is a cheap pre-detail filter. It intentionally mirrors the
+    /// conservative Python `has_attempted` behaviour: a completed row is not
+    /// hydrated again in the same scope. A later refresh/version check can
+    /// still make it eligible; this filter only avoids spending detail requests
+    /// on repositories the ledger already knows are covered.
+    pub fn covered_names(&self, mode: ScanMode) -> Result<HashSet<String>> {
+        let conn = self.connection()?;
+        let sql = match mode {
+            ScanMode::FullHistory => "SELECT full_name FROM repos WHERE history_scanned = 1",
+            ScanMode::Head => {
+                "SELECT full_name FROM repos WHERE head_scanned = 1 OR history_scanned = 1"
+            }
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let mut rows = stmt.query([])?;
+        let mut names = HashSet::new();
+        while let Some(row) = rows.next()? {
+            names.insert(row.get::<_, String>(0)?.to_lowercase());
+        }
+        Ok(names)
+    }
+
     /// The stored status of `full_name`, or `""` when the repository is
     /// unknown (0.3.0's sentinel).
     ///

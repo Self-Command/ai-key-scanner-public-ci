@@ -422,7 +422,10 @@ async fn a_500_target_continues_after_215_already_scanned_candidates() {
 
     assert_eq!(accepted.load(Ordering::SeqCst), 500);
     assert_eq!(outcome.stats.admitted, 500);
-    assert_eq!(outcome.stats.discovered, 715);
+    assert_eq!(
+        outcome.stats.discovered, 506,
+        "six downstream-rejected candidates abort the barren query; the fresh query still fills the target"
+    );
     assert_eq!(outcome.stats.terminal_reason, "max_repos_reached");
 }
 
