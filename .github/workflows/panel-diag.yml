@@ -36,7 +36,6 @@ jobs:
           trap 'rm -f "$JAR" /tmp/akc-events.jsonl /tmp/akc-report.json' EXIT
           CSRF="$(curl -fsS -c "$JAR" "$BASE/api/auth/csrf" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
           LOGIN="$(curl -fsS -b "$JAR" -c "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d "$(python3 -c 'import json,os; print(json.dumps({"username": os.environ.get("PANEL_ADMIN_USERNAME","admin"), "password": os.environ["PANEL_ADMIN_PASSWORD"]}))')" "$BASE/api/auth/login")"
-          CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"]')" 2>/dev/null || true
           CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
           curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/download/events.jsonl" > /tmp/akc-events.jsonl
           curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/download/report.json" > /tmp/akc-report.json || true
