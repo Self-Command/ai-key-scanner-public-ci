@@ -47,9 +47,9 @@ jobs:
           CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
           for i in $(seq 1 "$ITERATIONS"); do
             BODY="$(curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID")"
-            EVENTS="$(curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/events?limit=8")"
+            EVENTS="$(curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/events?limit=500")"
             printf '%s\n' "$BODY" | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d.get("progress") or {}; print(json.dumps({"i":sys.argv[1],"status":d.get("status"),"elapsed_s":d.get("elapsed_s"),"discovered":p.get("discovered"),"completed":p.get("completed"),"failed":p.get("failed"),"queries_run":p.get("queries_run"),"queries":p.get("queries"),"requests":p.get("requests"),"hits":p.get("hits"),"gated":p.get("gated"),"errors":p.get("errors"),"stage":p.get("stage"),"query":p.get("query"),"repo":p.get("repo"),"terminal_reason":p.get("terminal_reason"),"summary":d.get("summary")}, ensure_ascii=False))' "$i"
-            printf 'events=%s\n' "$EVENTS"
+            printf '%s' "$EVENTS" | python3 -c 'import json,sys; d=json.load(sys.stdin); items=d.get("items",[])[-4:]; print("latest_events="+json.dumps([{k:i.get(k) for k in ("event","seq","payload")} for i in items], ensure_ascii=False))'
             STATUS="$(printf '%s' "$BODY" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
             case "$STATUS" in completed|partial|failed|stopped|deleted) break;; esac
             sleep 30
