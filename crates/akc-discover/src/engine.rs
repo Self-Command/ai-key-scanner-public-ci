@@ -3447,6 +3447,11 @@ impl KeywordEngine {
     }
 
     fn query_quality(&self, query: &str) -> f64 {
+        if let Some(stat) = self.state.stats.get(query)
+            && stat.runs > 0
+        {
+            return stat.quality_score(&self.config.quality);
+        }
         let Some(stat) = self.state.scheduler_v2.queries.get(query) else {
             return self.config.prior_alpha / (self.config.prior_alpha + self.config.prior_beta);
         };
