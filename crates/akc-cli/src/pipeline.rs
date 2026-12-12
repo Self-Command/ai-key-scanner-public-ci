@@ -93,7 +93,7 @@ fn discovery_queue_capacity(config: &PipelineConfig) -> usize {
     usize::try_from(config.params.max_repos)
         .unwrap_or(DISCOVERY_QUEUE_CAPACITY)
         .saturating_mul(2)
-        .clamp(DISCOVERY_QUEUE_CAPACITY, 512)
+        .clamp(DISCOVERY_QUEUE_CAPACITY, 1024)
 }
 /// Upper bound for joining an asynchronous per-repository cache cleanup.
 const CLEANUP_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -1223,7 +1223,7 @@ where
         code_prefilter,
         search: SearchOptions {
             detail_budget: engine_config.detail_budget,
-            query_workers: 4,
+            query_workers: 1,
             ..SearchOptions::default()
         },
         state_path: Some(run_snapshot_path),

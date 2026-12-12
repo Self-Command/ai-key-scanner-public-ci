@@ -50,10 +50,10 @@ fn real_query_packs_keep_the_030_counts() {
 }
 
 #[test]
-fn production_default_uses_strict_age_before_detail_requests() {
+fn production_default_keeps_shadow_age_prefilter() {
     assert_eq!(
         KeywordEngineConfig::default().prefilter_mode,
-        KeywordPrefilterMode::StrictAge
+        KeywordPrefilterMode::Shadow
     );
 }
 

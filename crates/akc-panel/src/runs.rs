@@ -253,7 +253,7 @@ impl Default for ScanRequest {
             validate_findings: false,
             head_mode: "shallow".to_owned(),
             head_workers: 4,
-            history_workers: 6,
+            history_workers: 2,
             fetch_workers: 6,
             kingfisher_bin: String::new(),
             coverage_db: String::new(),
@@ -3276,7 +3276,7 @@ mod tests {
         assert_eq!(request.range_direction, "desc");
         assert_eq!(request.head_mode, "shallow");
         assert_eq!(request.head_workers, 4);
-        assert_eq!(request.history_workers, 6);
+        assert_eq!(request.history_workers, 2);
         assert_eq!(request.fetch_workers, 6);
         assert_eq!(request.head_refresh, "on-push");
         assert_eq!(request.history_refresh, "full");

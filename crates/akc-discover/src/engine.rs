@@ -417,7 +417,7 @@ impl Default for KeywordEngineConfig {
             batch_size: 8,
             probe_pages: 2,
             explore_ratio: 0.3,
-            cold_ratio: 0.35,
+            cold_ratio: 0.5,
             word_coverage: true,
             fair_ratio: 0.35,
             repeat_gap_rounds: 2,
@@ -467,7 +467,7 @@ impl Default for KeywordEngineConfig {
             replenish_low_yield_batches: 2,
             max_total_new: 300,
             max_clusters: 400,
-            prefilter_mode: KeywordPrefilterMode::StrictAge,
+            prefilter_mode: KeywordPrefilterMode::Shadow,
             prefilter_safety_margin_secs: 1_800,
         }
     }
