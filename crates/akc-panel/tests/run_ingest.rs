@@ -1580,9 +1580,13 @@ async fn watch_child_stops_and_times_out_a_live_process() {
         Some(Duration::from_millis(700)),
     )
     .await;
-    assert_eq!(outcome.status, "failed");
-    assert!(outcome.error.contains("timed out"), "{}", outcome.error);
-    assert_eq!(store.runs()[0].status, "failed");
+    assert_eq!(outcome.status, "partial");
+    assert!(
+        outcome.error.contains("run_deadline_exceeded"),
+        "{}",
+        outcome.error
+    );
+    assert_eq!(store.runs()[0].status, "partial");
 }
 
 #[tokio::test]

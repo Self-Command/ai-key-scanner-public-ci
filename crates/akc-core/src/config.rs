@@ -74,6 +74,14 @@ pub const DEFAULT_MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 pub const DEFAULT_HEAD_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 /// Default git clone timeout in seconds (0.3.0 default).
 pub const DEFAULT_CLONE_TIMEOUT_SECS: u64 = 180;
+/// Default whole-run timeout. The panel and CLI both enforce it.
+pub const DEFAULT_MAX_RUN_SECS: u64 = 8 * 60 * 60;
+/// Default per-repository timeout. P0 still has the process-tree watchdog.
+pub const DEFAULT_REPO_TIMEOUT_SECS: u64 = 15 * 60;
+/// Default scan heartbeat interval.
+pub const DEFAULT_SCAN_HEARTBEAT_SECS: u64 = 15;
+/// Default no-heartbeat liveness threshold.
+pub const DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS: u64 = 10 * 60;
 /// Repository file count above which the large-repository policy applies.
 pub const DEFAULT_LARGE_REPO_FILES: u64 = 5_000;
 /// File cap for the Gitee tree/blob API HEAD mode (0.3.0 `HeadScanner`).
@@ -253,6 +261,15 @@ pub struct RunParams {
     /// Requires `target_success`; the effective acceptance ceiling is
     /// `target_success + replacement_buffer`.
     pub replacement_buffer: u32,
+    /// Whole-run wall-clock budget in seconds; 0 disables the deadline only
+    /// when an operator explicitly asks for it.
+    pub max_run_s: u64,
+    /// Per-repository wall-clock budget in seconds.
+    pub repo_timeout_s: u64,
+    /// Scanner heartbeat interval in seconds.
+    pub heartbeat_s: u64,
+    /// Panel liveness threshold for a missing scanner heartbeat.
+    pub progress_timeout_s: u64,
     /// Repository-level retry count.
     pub repo_retries: u32,
     /// Delay between repository retries, in seconds.
@@ -385,6 +402,10 @@ impl Default for RunParams {
             gitlab_code_prefilter_max_candidates: 0,
             target_success: DEFAULT_TARGET_SUCCESS,
             replacement_buffer: 0,
+            max_run_s: DEFAULT_MAX_RUN_SECS,
+            repo_timeout_s: DEFAULT_REPO_TIMEOUT_SECS,
+            heartbeat_s: DEFAULT_SCAN_HEARTBEAT_SECS,
+            progress_timeout_s: DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS,
             repo_retries: DEFAULT_REPO_RETRIES,
             repo_retry_delay_s: DEFAULT_REPO_RETRY_DELAY_SECS,
             head_workers: DEFAULT_HEAD_WORKERS,

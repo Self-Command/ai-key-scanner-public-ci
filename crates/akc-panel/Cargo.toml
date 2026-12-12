@@ -9,6 +9,7 @@ path = "src/bin/akc-panel.rs"
 
 [dependencies]
 akc-classify = { path = "../akc-classify" }
+akc-core = { path = "../akc-core" }
 akc-report = { path = "../akc-report" }
 akc-verify = { path = "../akc-verify" }
 argon2 = { workspace = true }

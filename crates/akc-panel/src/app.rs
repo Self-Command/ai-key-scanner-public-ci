@@ -138,6 +138,9 @@ pub struct PanelConfig {
     /// A run that exceeds it has its process tree killed and is stored as
     /// `failed` with `scanner timed out after <n>s` (Task 5.4).
     pub run_timeout: Duration,
+    /// Maximum time without a scanner heartbeat before the run is considered
+    /// stalled and its process tree is terminated.
+    pub scan_progress_timeout: Duration,
     /// Failed login attempts allowed per window.
     pub login_rate_limit: usize,
     /// Login rate-limit window.
@@ -171,7 +174,10 @@ impl Default for PanelConfig {
             heartbeat: DEFAULT_HEARTBEAT,
             max_active_runs: DEFAULT_MAX_ACTIVE_RUNS,
             max_active_runs_per_mode: DEFAULT_MAX_ACTIVE_RUNS_PER_MODE,
-            run_timeout: Duration::ZERO,
+            run_timeout: Duration::from_secs(akc_core::config::DEFAULT_MAX_RUN_SECS),
+            scan_progress_timeout: Duration::from_secs(
+                akc_core::config::DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS,
+            ),
             login_rate_limit: DEFAULT_LOGIN_RATE_LIMIT,
             login_rate_window: DEFAULT_LOGIN_RATE_WINDOW,
             admin_username: None,
@@ -298,6 +304,13 @@ impl PanelConfig {
             && let Ok(seconds) = value.parse::<u64>()
         {
             config.run_timeout = Duration::from_secs(seconds);
+        }
+        if let Some(value) = env_first(&[
+            "AKC_PANEL_SCAN_PROGRESS_TIMEOUT_SECS",
+            "PANEL_SCAN_PROGRESS_TIMEOUT_SECS",
+        ]) && let Ok(seconds) = value.parse::<u64>()
+        {
+            config.scan_progress_timeout = Duration::from_secs(seconds.max(1));
         }
         if let Some(value) = env_first(&["AKC_PANEL_ADMIN_USERNAME", "PANEL_ADMIN_USERNAME"]) {
             config.admin_username = Some(value);
@@ -1133,6 +1146,7 @@ pub async fn serve_with(config: PanelConfig) -> Result<(), ServeError> {
     crate::pipeline::bootstrap::reconcile(&pool).await?;
 
     let state = AppState::postgres(config.clone(), db);
+    crate::runs::recover_active_runs(&state).await;
     let validation_state = state.clone();
     tokio::spawn(async move {
         crate::pipeline::validation_worker::run(validation_state).await;

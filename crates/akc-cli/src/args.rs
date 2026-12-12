@@ -17,8 +17,9 @@ use akc_core::config::{
     DEFAULT_HEAD_WORKERS, DEFAULT_HISTORY_PAGES, DEFAULT_HISTORY_WORKERS, DEFAULT_KINGFISHER_BIN,
     DEFAULT_KINGFISHER_JOBS, DEFAULT_KINGFISHER_MAX_FILE_SIZE_MB, DEFAULT_KINGFISHER_TIMEOUT_SECS,
     DEFAULT_LARGE_REPO_FILES, DEFAULT_MAX_FILE_BYTES, DEFAULT_MAX_FILES, DEFAULT_MAX_FORKS,
-    DEFAULT_MAX_REPOS, DEFAULT_MAX_REPOS_PER_OWNER, DEFAULT_MAX_STARS,
+    DEFAULT_MAX_REPOS, DEFAULT_MAX_REPOS_PER_OWNER, DEFAULT_MAX_RUN_SECS, DEFAULT_MAX_STARS,
     DEFAULT_REPO_RELEVANCE_MIN_SCORE, DEFAULT_REPO_RETRIES, DEFAULT_REPO_RETRY_DELAY_SECS,
+    DEFAULT_REPO_TIMEOUT_SECS, DEFAULT_SCAN_HEARTBEAT_SECS, DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS,
     DEFAULT_SINCE_DAYS, DEFAULT_TARGET_SUCCESS, DEFAULT_VALIDATION_CONCURRENCY,
     DEFAULT_VALIDATION_TIMEOUT_SECS,
 };
@@ -274,6 +275,22 @@ pub struct SharedArgs {
     /// Extra acceptance slots used to replace failed repositories.
     #[arg(long, default_value_t = 0, value_name = "N")]
     pub replacement_buffer: u32,
+
+    /// Whole-run wall-clock budget in seconds (0 is rejected by the CLI).
+    #[arg(long, default_value_t = DEFAULT_MAX_RUN_SECS, value_name = "SECONDS")]
+    pub max_run: u64,
+
+    /// Per-repository wall-clock budget in seconds.
+    #[arg(long, default_value_t = DEFAULT_REPO_TIMEOUT_SECS, value_name = "SECONDS")]
+    pub repo_timeout: u64,
+
+    /// Scanner heartbeat interval in seconds.
+    #[arg(long, default_value_t = DEFAULT_SCAN_HEARTBEAT_SECS, value_name = "SECONDS")]
+    pub scan_heartbeat: u64,
+
+    /// Panel liveness threshold when no heartbeat arrives.
+    #[arg(long, default_value_t = DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS, value_name = "SECONDS")]
+    pub scan_progress_timeout: u64,
 
     /// Retry repositories that previously failed.
     #[arg(long)]
@@ -614,6 +631,10 @@ impl SharedArgs {
             gitlab_code_prefilter_max_candidates: self.gitlab_code_prefilter_max_candidates,
             target_success: self.target_success,
             replacement_buffer: self.replacement_buffer,
+            max_run_s: self.max_run,
+            repo_timeout_s: self.repo_timeout,
+            heartbeat_s: self.scan_heartbeat,
+            progress_timeout_s: self.scan_progress_timeout,
             repo_retries: self.repo_retries,
             repo_retry_delay_s: self.repo_retry_delay,
             head_workers: self.head_workers,

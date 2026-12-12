@@ -9,6 +9,7 @@
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -148,8 +149,14 @@ impl Git {
             context: context.clone(),
             source: io::Error::other("git stderr was not captured"),
         })?;
-        let stdout_reader = thread::spawn(move || read_capped(stdout, MAX_STDOUT_BYTES));
-        let stderr_reader = thread::spawn(move || read_capped(stderr, MAX_STDERR_BYTES));
+        let (stdout_tx, stdout_rx) = mpsc::channel();
+        let (stderr_tx, stderr_rx) = mpsc::channel();
+        let _stdout_reader = thread::spawn(move || {
+            let _ = stdout_tx.send(read_capped(stdout, MAX_STDOUT_BYTES));
+        });
+        let _stderr_reader = thread::spawn(move || {
+            let _ = stderr_tx.send(read_capped(stderr, MAX_STDERR_BYTES));
+        });
         let deadline = Instant::now().checked_add(self.timeout);
         let status = loop {
             match child.try_wait() {
@@ -182,8 +189,8 @@ impl Git {
             }
             thread::sleep(POLL_INTERVAL);
         };
-        let (stdout, stdout_truncated) = join_reader(stdout_reader, &context)?;
-        let (stderr, _) = join_reader(stderr_reader, &context)?;
+        let (stdout, stdout_truncated) = join_reader(stdout_rx, &context, self.timeout)?;
+        let (stderr, _) = join_reader(stderr_rx, &context, self.timeout)?;
         if stdout_truncated {
             return Err(GitError::OutputTooLarge {
                 context,
@@ -222,10 +229,11 @@ pub(crate) fn map_spawn_error(program: &Path, context: &str, source: io::Error) 
 }
 
 fn join_reader(
-    handle: thread::JoinHandle<io::Result<(Vec<u8>, bool)>>,
+    receiver: Receiver<io::Result<(Vec<u8>, bool)>>,
     context: &str,
+    timeout: Duration,
 ) -> Result<(Vec<u8>, bool)> {
-    match handle.join() {
+    match receiver.recv_timeout(timeout) {
         Ok(Ok(captured)) => Ok(captured),
         Ok(Err(source)) => Err(GitError::Io {
             context: context.to_owned(),
@@ -233,7 +241,7 @@ fn join_reader(
         }),
         Err(_) => Err(GitError::Io {
             context: context.to_owned(),
-            source: io::Error::other("git output reader thread panicked"),
+            source: io::Error::new(io::ErrorKind::TimedOut, "git output reader timed out"),
         }),
     }
 }

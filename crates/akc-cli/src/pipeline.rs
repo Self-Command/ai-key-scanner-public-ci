@@ -88,6 +88,8 @@ pub const DETECTOR_KINGFISHER_HISTORY: &str = "kingfisher";
 
 /// Maximum number of discovered repositories waiting for a scan worker.
 pub const DISCOVERY_QUEUE_CAPACITY: usize = 64;
+/// Upper bound for joining an asynchronous per-repository cache cleanup.
+const CLEANUP_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 const FAMILY_MAX_INFLIGHT: u32 = 2;
 const FAMILY_ADMITTED_PER_BATCH: u32 = 2;
@@ -484,6 +486,9 @@ pub struct PipelineConfig {
     pub canary_keys: Vec<String>,
     /// Git cache root (the 0.3.0 `out/work` directory).
     pub git_cache_dir: PathBuf,
+    /// Absolute wall-clock deadline for this run; `None` only when an
+    /// operator explicitly disables it.
+    pub run_deadline: Option<Instant>,
 }
 
 impl PipelineConfig {
@@ -540,8 +545,15 @@ impl PipelineConfig {
             workers,
             canary_keys: Vec::new(),
             git_cache_dir: out_dir.join("work"),
+            run_deadline: (params.max_run_s > 0)
+                .then(|| Instant::now() + Duration::from_secs(params.max_run_s)),
             params,
         })
+    }
+
+    fn deadline_reached(&self) -> bool {
+        self.run_deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
     }
 
     /// Plant synthetic canary keys so matches are flagged `is_canary`.
@@ -1405,6 +1417,7 @@ struct Admission {
     skip_counts: BTreeMap<String, u64>,
     owner_capped: u64,
     target_hit: bool,
+    deadline_hit: bool,
     error: Option<PipelineError>,
     last_progress: Instant,
     family_gate: FamilyGate,
@@ -1442,6 +1455,7 @@ impl Admission {
             skip_counts: BTreeMap::new(),
             owner_capped: 0,
             target_hit: false,
+            deadline_hit: false,
             error: None,
             last_progress: Instant::now(),
             family_gate,
@@ -1482,6 +1496,11 @@ impl Admission {
     }
 
     fn enqueue(&mut self, mut repo: RepoInfo) -> Result<AdmissionDecision, PipelineError> {
+        if self.config.deadline_reached() {
+            self.deadline_hit = true;
+            self.stop.store(true, Ordering::SeqCst);
+            return Ok(AdmissionDecision::Stop);
+        }
         let target_hit = self.config.params.target_success > 0
             && self.run_done.load(Ordering::SeqCst) >= u64::from(self.config.params.target_success);
         if self.stop.load(Ordering::SeqCst)
@@ -1637,6 +1656,10 @@ impl Admission {
         match event {
             DiscoveryEvent::Repo(repo) => self.enqueue_from_sink(repo.repo),
             DiscoveryEvent::Progress(progress) => {
+                if self.config.deadline_reached() {
+                    self.deadline_hit = true;
+                    return false;
+                }
                 if progress.stage == "widget" && progress.page <= 1 {
                     self.family_gate.begin_round();
                 }
@@ -1786,7 +1809,9 @@ fn produce_repositories(
             if let Some(error) = admission.error.take() {
                 return Err(error);
             }
-            phase.completion_reason = if admission.target_hit {
+            phase.completion_reason = if admission.deadline_hit {
+                "run_deadline_exceeded".to_owned()
+            } else if admission.target_hit {
                 "target_reached".to_owned()
             } else if admission.accepted >= u64::from(config.params.max_repos) {
                 "max_repos_reached".to_owned()
@@ -2104,7 +2129,7 @@ fn scan_worker(
     feedback_log: FeedbackLog,
 ) -> Result<(), PipelineError> {
     loop {
-        if shared.stop.load(Ordering::SeqCst) {
+        if shared.stop.load(Ordering::SeqCst) || config.deadline_reached() {
             return Ok(());
         }
         let repo = {
@@ -2120,11 +2145,39 @@ fn scan_worker(
             .or_else(|| repo.metadata_str("query"))
             .unwrap_or_default()
             .to_owned();
-        if shared.stop.load(Ordering::SeqCst) {
+        if shared.stop.load(Ordering::SeqCst) || config.deadline_reached() {
             family_gate.release(&gate_query);
             return Ok(());
         }
         let repo_started = Instant::now();
+        let (heartbeat_tx, heartbeat_rx) = mpsc::channel::<()>();
+        let heartbeat = {
+            let heartbeat_events = events.clone();
+            let heartbeat_repo = repo.full_name.clone();
+            let interval = Duration::from_secs(config.params.heartbeat_s.max(1));
+            thread::Builder::new()
+                .name(format!("akc-scan-heartbeat-{}", repo.repo_key()))
+                .spawn(move || {
+                    loop {
+                        match heartbeat_rx.recv_timeout(interval) {
+                            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {
+                                let _ = emit_custom_event(
+                                    &heartbeat_events,
+                                    "scan_heartbeat",
+                                    serde_json::json!({
+                                        "repo": &heartbeat_repo,
+                                        "stage": "scan",
+                                        "elapsed_s": repo_started.elapsed().as_secs_f64(),
+                                        "heartbeat_s": interval.as_secs(),
+                                    }),
+                                );
+                            }
+                        }
+                    }
+                })
+                .ok()
+        };
         let family_blocked =
             !gate_query.is_empty() && family_gate.is_blocked(&gate_query, family_gate.round());
         let scanned = if family_blocked {
@@ -2297,6 +2350,10 @@ fn scan_worker(
                     "recording repository result panicked; continuing with remaining repositories"
                 );
             }
+        }
+        drop(heartbeat_tx);
+        if let Some(handle) = heartbeat {
+            let _ = handle.join();
         }
         family_gate.release(&gate_query);
     }
@@ -2494,6 +2551,9 @@ fn commit_repository_scan(
                 phase.completed += 1;
                 if failed {
                     phase.failed += 1;
+                } else if !result.partial_reasons.is_empty() {
+                    // A partial history scan is terminal for this repository,
+                    // but it is not a successful target completion.
                 } else {
                     phase.done += 1;
                     shared.run_done.fetch_add(1, Ordering::SeqCst);
@@ -2771,6 +2831,24 @@ enum RepoScanOutcome {
 
 type CleanupResult = Result<(), String>;
 
+fn join_cleanup_job(
+    handle: JoinHandle<CleanupResult>,
+    timeout: Duration,
+) -> Result<CleanupResult, String> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(handle.join());
+    });
+    match receiver.recv_timeout(timeout) {
+        Ok(Ok(result)) => Ok(result),
+        Ok(Err(_)) => Err("cleanup thread panicked".to_owned()),
+        Err(_) => Err(format!(
+            "cleanup join timed out after {}s",
+            timeout.as_secs()
+        )),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CleanupReport {
     status: String,
@@ -2969,7 +3047,7 @@ impl CacheCleanup {
         let mut failures = std::mem::take(&mut self.cleanup_failures);
         let mut residual_paths = Vec::new();
         for job in self.jobs.drain(..) {
-            match job.handle.join() {
+            match join_cleanup_job(job.handle, CLEANUP_JOIN_TIMEOUT) {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => {
                     failures.push(format!("{}: {error}", job.label));
@@ -2980,8 +3058,8 @@ impl CacheCleanup {
                             .map(|path| path.display().to_string()),
                     );
                 }
-                Err(_) => {
-                    failures.push(format!("{}: cleanup thread panicked", job.label));
+                Err(error) => {
+                    failures.push(format!("{}: {error}", job.label));
                     residual_paths.extend(
                         job.paths
                             .iter()
@@ -2998,7 +3076,7 @@ impl CacheCleanup {
                                 "cache_kind": "head+history",
                                 "duration_ms": 0,
                                 "residual": residual,
-                                "error": "cleanup thread panicked",
+                                "error": error,
                             }),
                         ) {
                             tracing::warn!(%error, repo = %repo, "cleanup panic event write failed");
@@ -4454,6 +4532,14 @@ mod tests {
         assert_eq!(config.workers, RunParams::default().head_workers);
         assert_eq!(config.out_dir, Path::new("run"));
         assert!(config.state_db.is_none());
+        assert!(config.run_deadline.is_some());
+    }
+
+    #[test]
+    fn an_expired_run_deadline_is_observable() {
+        let mut config = config();
+        config.run_deadline = Some(Instant::now() - Duration::from_secs(1));
+        assert!(config.deadline_reached());
     }
 
     #[test]

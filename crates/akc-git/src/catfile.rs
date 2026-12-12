@@ -53,6 +53,8 @@ pub struct CatFileOptions {
     pub max_inflight_bytes: usize,
     /// Maximum number of requests kept in flight by [`CatFile::iter_blobs`].
     pub window: usize,
+    /// Maximum time to wait for one response.
+    pub timeout: Duration,
 }
 
 impl Default for CatFileOptions {
@@ -60,6 +62,7 @@ impl Default for CatFileOptions {
         Self {
             max_inflight_bytes: DEFAULT_MAX_INFLIGHT_BYTES,
             window: DEFAULT_WINDOW,
+            timeout: Duration::from_secs(180),
         }
     }
 }
@@ -81,6 +84,13 @@ impl CatFileOptions {
     #[must_use]
     pub fn with_window(mut self, window: usize) -> Self {
         self.window = window;
+        self
+    }
+
+    /// Replace the response timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 }
@@ -109,6 +119,7 @@ pub struct CatFile {
     stderr_reader: Option<JoinHandle<()>>,
     max_inflight_bytes: usize,
     window: usize,
+    timeout: Duration,
     outstanding: usize,
     stopped: bool,
 }
@@ -182,6 +193,7 @@ impl CatFile {
             stderr_reader: Some(stderr_reader),
             max_inflight_bytes: options.max_inflight_bytes,
             window: options.window,
+            timeout: options.timeout,
             outstanding: 0,
             stopped: false,
         })
@@ -287,9 +299,18 @@ impl CatFile {
     }
 
     fn next_response(&mut self) -> Result<Response> {
-        let response = match self.responses.recv() {
+        let response = match self.responses.recv_timeout(self.timeout) {
             Ok(response) => response,
-            Err(_) => return Err(self.closed_error()),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.shutdown();
+                return Err(GitError::Io {
+                    context: "git cat-file response".to_owned(),
+                    source: io::Error::new(io::ErrorKind::TimedOut, "cat-file response timed out"),
+                });
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(self.closed_error());
+            }
         };
         self.outstanding = self.outstanding.saturating_sub(1);
         match response {
@@ -313,7 +334,7 @@ impl CatFile {
 
     fn closed_error_with(&mut self, detail: String) -> GitError {
         if let Some(handle) = self.stderr_reader.take() {
-            let _ = handle.join();
+            drop(handle);
         }
         let tail = self.stderr_tail();
         let detail = if tail.trim().is_empty() {
@@ -346,15 +367,13 @@ impl CatFile {
             }
         }
         let _ = self.child.wait();
-        if let Some(handle) = self.writer.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.reader.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.stderr_reader.take() {
-            let _ = handle.join();
-        }
+        // The child has been killed or exited. Drop the handles instead of
+        // joining them: a descendant that escaped the process group can keep
+        // a pipe open, and joining here would reintroduce the exact hang the
+        // request timeout is meant to avoid.
+        drop(self.writer.take());
+        drop(self.reader.take());
+        drop(self.stderr_reader.take());
     }
 }
 

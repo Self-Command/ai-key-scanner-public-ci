@@ -179,6 +179,8 @@ DATABASE_URL=postgres://panel:<上一步生成的值>@postgres:5432/panel
 | `PANEL_BIND` | `0.0.0.0:8000` | 容器内监听地址；由镜像/编排固定，勿改成 `127.0.0.1` |
 | `PANEL_MAX_ACTIVE_RUNS` | `4` | 全局并发 run 上限 |
 | `PANEL_MAX_ACTIVE_RUNS_PER_MODE` | `1` | 同 scan_mode 并发上限 |
+| `PANEL_RUN_TIMEOUT_SECS` | `28800` | 整次扫描硬截止（8 小时）；超时写 `partial/run_deadline_exceeded` |
+| `PANEL_SCAN_PROGRESS_TIMEOUT_SECS` | `600` | 扫描事件文件无 heartbeat 的失联阈值 |
 | `GITEE_TOKEN` | 空 | 可选；面板派生的扫描子进程继承该环境变量。为空时扫描只依赖 `config.toml` |
 | `PORT` / `WEB_PORT` | `8000` / `3000` | **仅宿主**发布端口，均绑定 `127.0.0.1` |
 | `API_PROXY_URL` | `http://api:8000` | Next.js 构建参数 + 运行环境；改了要重建 web |

@@ -140,6 +140,14 @@ pub struct ScanRequest {
     pub target_success: u32,
     /// Extra acceptance slots used to replace failed repositories.
     pub replacement_buffer: u32,
+    /// Whole-run wall-clock budget in seconds.
+    pub max_run_s: u64,
+    /// Per-repository wall-clock budget in seconds.
+    pub repo_timeout_s: u64,
+    /// Scanner heartbeat interval in seconds.
+    pub heartbeat_s: u64,
+    /// Liveness threshold when no scanner heartbeat arrives.
+    pub progress_timeout_s: u64,
     /// Discovery look-back window in days.
     pub since_days: u32,
     /// Repository creation lower bound (ISO-8601 string).
@@ -218,6 +226,10 @@ impl Default for ScanRequest {
             max_repos: 100,
             target_success: 0,
             replacement_buffer: 0,
+            max_run_s: akc_core::config::DEFAULT_MAX_RUN_SECS,
+            repo_timeout_s: akc_core::config::DEFAULT_REPO_TIMEOUT_SECS,
+            heartbeat_s: akc_core::config::DEFAULT_SCAN_HEARTBEAT_SECS,
+            progress_timeout_s: akc_core::config::DEFAULT_SCAN_PROGRESS_TIMEOUT_SECS,
             since_days: 3650,
             created_after: String::new(),
             created_before: String::new(),
@@ -321,6 +333,18 @@ impl ScanRequest {
             0,
             100_000,
         )?;
+        if self.max_run_s == 0 {
+            return Err(FieldError::new(
+                "max_run_s",
+                "max_run_s must be greater than zero",
+            ));
+        }
+        if self.repo_timeout_s == 0 || self.heartbeat_s == 0 || self.progress_timeout_s == 0 {
+            return Err(FieldError::new(
+                "repo_timeout_s",
+                "repo_timeout_s, heartbeat_s and progress_timeout_s must be greater than zero",
+            ));
+        }
         if self.replacement_buffer > 0 && self.target_success == 0 {
             return Err(FieldError::new(
                 "replacement_buffer",
@@ -452,6 +476,8 @@ pub struct CliLauncher {
     db: Option<crate::db::Db>,
     /// Whole-run timeout; `None` disables it (`AKC_PANEL_RUN_TIMEOUT_SECS`).
     run_timeout: Option<Duration>,
+    /// No-output watchdog for the scanner event ledger.
+    scan_progress_timeout: Option<Duration>,
     children: ChildRegistry,
     stopping: Arc<Mutex<HashSet<String>>>,
 }
@@ -468,6 +494,8 @@ impl CliLauncher {
     ) -> Self {
         let sealer = Sealer::new(&config.secret_key);
         let run_timeout = (!config.run_timeout.is_zero()).then_some(config.run_timeout);
+        let scan_progress_timeout =
+            (!config.scan_progress_timeout.is_zero()).then_some(config.scan_progress_timeout);
         Self {
             config,
             store,
@@ -475,6 +503,7 @@ impl CliLauncher {
             sealer,
             db,
             run_timeout,
+            scan_progress_timeout,
             children: Arc::new(Mutex::new(HashMap::new())),
             stopping: Arc::new(Mutex::new(HashSet::new())),
         }
@@ -533,6 +562,11 @@ impl RunLauncher for CliLauncher {
         {
             command.creation_flags(CREATE_NEW_PROCESS_GROUP);
         }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.as_std_mut().process_group(0);
+        }
 
         let child = command
             .spawn()
@@ -541,6 +575,12 @@ impl RunLauncher for CliLauncher {
         let child: ChildHandle = Arc::new(tokio::sync::Mutex::new(child));
         self.children()
             .insert(context.run_id.clone(), Arc::clone(&child));
+        let run_timeout = (context.request.max_run_s > 0)
+            .then(|| Duration::from_secs(context.request.max_run_s))
+            .or(self.run_timeout);
+        let progress_timeout = (context.request.progress_timeout_s > 0)
+            .then(|| Duration::from_secs(context.request.progress_timeout_s))
+            .or(self.scan_progress_timeout);
 
         let watcher = RunWatcher::new(
             Arc::clone(&self.store),
@@ -554,7 +594,8 @@ impl RunLauncher for CliLauncher {
             Arc::clone(&child),
             Arc::clone(&self.children),
             Arc::clone(&self.stopping),
-            self.run_timeout,
+            run_timeout,
+            progress_timeout,
         ));
 
         Ok(Launched { pid })
@@ -580,6 +621,11 @@ impl RunLauncher for CliLauncher {
 
 /// Kill the process tree; on Windows `taskkill /T /F` also ends grandchildren.
 async fn terminate(child: &mut Child) -> Result<(), LaunchError> {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        terminate_unix_tree(pid);
+        return Ok(());
+    }
     #[cfg(windows)]
     if let Some(pid) = child.id() {
         let status = std::process::Command::new("taskkill")
@@ -594,6 +640,71 @@ async fn terminate(child: &mut Child) -> Result<(), LaunchError> {
     child
         .start_kill()
         .map_err(|error| LaunchError::Spawn(error.to_string()))
+}
+
+#[cfg(unix)]
+fn terminate_unix_tree(root: u32) {
+    let mut pids = vec![root];
+    let mut frontier = vec![root];
+    for _ in 0..8 {
+        let mut next = Vec::new();
+        for pid in &frontier {
+            next.extend(children_of(*pid));
+        }
+        if next.is_empty() {
+            break;
+        }
+        for pid in next {
+            if !pids.contains(&pid) {
+                pids.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    for pid in pids.iter().rev() {
+        signal_unix(*pid, "TERM");
+    }
+    std::thread::sleep(Duration::from_secs(5));
+    for pid in pids.iter().rev() {
+        signal_unix(*pid, "KILL");
+    }
+}
+
+#[cfg(unix)]
+fn children_of(parent: u32) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut children = Vec::new();
+    for entry in entries.flatten() {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(pid) = name.parse::<u32>() else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let Some(rest) = stat.rsplit_once(')').map(|(_, rest)| rest.trim()) else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        if fields.get(1).and_then(|value| value.parse::<u32>().ok()) == Some(parent) {
+            children.push(pid);
+        }
+    }
+    children
+}
+
+#[cfg(unix)]
+fn signal_unix(pid: u32, signal: &str) {
+    let _ = std::process::Command::new("kill")
+        .args([format!("-{signal}"), pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// Everything one run watcher needs besides the process handle.
@@ -740,12 +851,25 @@ impl RunWatcher {
     /// fails; otherwise the 0.3.0 `partial` rule applies (fewer completed
     /// repositories than `max_repos`, manual runs excluded).
     pub async fn finish(&mut self, exit_code: Option<i32>, stopped: bool) -> RunOutcome {
-        self.finish_inner(exit_code, stopped, None).await
+        self.finish_inner(exit_code, stopped, None, None).await
     }
 
     /// Finish a run with an explicit error (timeout or ingest failure).
     pub async fn fail(&mut self, error: &str) -> RunOutcome {
-        self.finish_inner(None, false, Some(error.to_owned())).await
+        self.finish_inner(None, false, Some(error.to_owned()), None)
+            .await
+    }
+
+    /// Finish a run as partial when the scanner was stopped by a deadline or
+    /// liveness watchdog after some work had already been accepted.
+    pub async fn partial(&mut self, error: &str) -> RunOutcome {
+        self.finish_inner(
+            None,
+            false,
+            Some(error.to_owned()),
+            Some("partial".to_owned()),
+        )
+        .await
     }
 
     async fn finish_inner(
@@ -753,6 +877,7 @@ impl RunWatcher {
         exit_code: Option<i32>,
         stopped: bool,
         forced_error: Option<String>,
+        forced_status: Option<String>,
     ) -> RunOutcome {
         let mut forced_error = forced_error;
         match self
@@ -848,9 +973,10 @@ impl RunWatcher {
             }
         };
         let summary = stored_summary.unwrap_or(run.summary);
-        let (status, error) = match forced_error {
-            Some(error) => ("failed".to_owned(), error),
-            None => classify_finish(&run.params, &run.progress, &summary, exit_code, stopped),
+        let (status, error) = match (forced_error, forced_status) {
+            (Some(error), Some(status)) => (status, error),
+            (Some(error), None) => ("failed".to_owned(), error),
+            (None, _) => classify_finish(&run.params, &run.progress, &summary, exit_code, stopped),
         };
         self.record_finish(&status, exit_code, &error).await;
         RunOutcome {
@@ -893,17 +1019,30 @@ impl RunWatcher {
 /// the run `failed`, and the final pass always re-reads the tail so no event
 /// that was written just before exit is lost.
 pub async fn watch_child(
-    mut watcher: RunWatcher,
+    watcher: RunWatcher,
     child: ChildHandle,
     stopping: Arc<Mutex<HashSet<String>>>,
     timeout: Option<Duration>,
 ) -> RunOutcome {
+    watch_child_with_progress(watcher, child, stopping, timeout, None).await
+}
+
+/// Watch a child and additionally treat a silent event ledger as stalled.
+pub async fn watch_child_with_progress(
+    mut watcher: RunWatcher,
+    child: ChildHandle,
+    stopping: Arc<Mutex<HashSet<String>>>,
+    timeout: Option<Duration>,
+    progress_timeout: Option<Duration>,
+) -> RunOutcome {
     let run_id = watcher.run_id().to_owned();
     let started = Instant::now();
+    let events_path = watcher.events_path();
     let mut ingest_failures = 0_u32;
     let mut exit_code = None;
     let mut stopped = false;
     let mut forced_error: Option<String> = None;
+    let mut deadline_error: Option<String> = None;
     loop {
         tokio::time::sleep(WATCH_INTERVAL).await;
         let stop_requested = stopping
@@ -932,6 +1071,20 @@ pub async fn watch_child(
             stopped = true;
             break;
         }
+        if let Some(limit) = progress_timeout {
+            let last_event = std::fs::metadata(&events_path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .unwrap_or_default();
+            if last_event >= limit {
+                tracing::warn!(%run_id, seconds = limit.as_secs(), "scanner stalled");
+                let mut handle = child.lock().await;
+                let _ = terminate(&mut handle).await;
+                deadline_error = Some(format!("run_stalled after {}s", limit.as_secs()));
+                break;
+            }
+        }
         match watcher.poll().await {
             Ok(_) => ingest_failures = 0,
             Err(error) => {
@@ -956,13 +1109,14 @@ pub async fn watch_child(
             tracing::warn!(%run_id, seconds = limit.as_secs(), "scanner timed out");
             let mut handle = child.lock().await;
             let _ = terminate(&mut handle).await;
-            forced_error = Some(format!("scanner timed out after {}s", limit.as_secs()));
+            deadline_error = Some(format!("run_deadline_exceeded after {}s", limit.as_secs()));
             break;
         }
     }
-    let outcome = match forced_error {
-        Some(error) => watcher.fail(&error).await,
-        None => watcher.finish(exit_code, stopped).await,
+    let outcome = match (deadline_error, forced_error) {
+        (Some(error), _) => watcher.partial(&error).await,
+        (None, Some(error)) => watcher.fail(&error).await,
+        (None, None) => watcher.finish(exit_code, stopped).await,
     };
     tracing::info!(
         %run_id,
@@ -981,9 +1135,17 @@ async fn watch_run(
     children: ChildRegistry,
     stopping: Arc<Mutex<HashSet<String>>>,
     timeout: Option<Duration>,
+    progress_timeout: Option<Duration>,
 ) {
     let run_id = watcher.run_id().to_owned();
-    let _outcome = watch_child(watcher, child, Arc::clone(&stopping), timeout).await;
+    let _outcome = watch_child_with_progress(
+        watcher,
+        child,
+        Arc::clone(&stopping),
+        timeout,
+        progress_timeout,
+    )
+    .await;
     stopping
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -1081,6 +1243,22 @@ pub fn build_scan_command(
         "--replacement-buffer",
         &request.replacement_buffer.to_string(),
     );
+    push_pair(&mut command, "--max-run", &request.max_run_s.to_string());
+    push_pair(
+        &mut command,
+        "--repo-timeout",
+        &request.repo_timeout_s.to_string(),
+    );
+    push_pair(
+        &mut command,
+        "--scan-heartbeat",
+        &request.heartbeat_s.to_string(),
+    );
+    push_pair(
+        &mut command,
+        "--scan-progress-timeout",
+        &request.progress_timeout_s.to_string(),
+    );
     push_pair(
         &mut command,
         "--since-days",
@@ -1162,13 +1340,17 @@ fn push_pair(command: &mut Vec<String>, flag: &str, value: &str) {
 
 /// Options the panel owns; a client may not override them through
 /// `advanced_args` (0.3.0 `MANAGED_OPTIONS`).
-const MANAGED_OPTIONS: [&str; 24] = [
+const MANAGED_OPTIONS: [&str; 28] = [
     "--out",
     "--state-db",
     "--scan-mode",
     "--max-repos",
     "--target-success",
     "--replacement-buffer",
+    "--max-run",
+    "--repo-timeout",
+    "--scan-heartbeat",
+    "--scan-progress-timeout",
     "--run-id",
     "--raw",
     "--masked",
@@ -2960,6 +3142,100 @@ fn sanitize_markdown(bytes: &[u8], db_keys: &[String]) -> ApiResult<Vec<u8>> {
     Ok(mask_text_with_keys(text, &keys).into_bytes())
 }
 
+/// Recover `scanrun` rows left active by a previous panel process.
+///
+/// This deliberately happens after `AppState`/`CliLauncher` exists: the old
+/// implementation only reconciled validation claims, leaving a `running`
+/// row with no child watcher after a panel restart. A live PID is terminated
+/// as a tree; a run that already wrote `pipeline_done` is still finalized by
+/// the normal watcher on the next request, but this conservative pass cannot
+/// leave the active-run quota permanently occupied.
+pub async fn recover_active_runs(state: &AppState) {
+    for status in ["queued", "running", "stopping"] {
+        let filter = RunFilter {
+            status: Some(status.to_owned()),
+            page_size: 200,
+            ..RunFilter::default()
+        };
+        let Ok(page) = state.run_store.list_runs(&filter).await else {
+            continue;
+        };
+        for run in page.items {
+            if let Some(pid) = run.pid.filter(|pid| *pid > 0) {
+                if pid_matches_run(pid as u32, &run.id) {
+                    terminate_pid_tree(pid as u32);
+                } else {
+                    tracing::warn!(
+                        run_id = %run.id,
+                        pid,
+                        "not terminating a stale scanrun pid: command line does not match the run"
+                    );
+                }
+            }
+            let terminal = if status == "stopping" {
+                "stopped"
+            } else {
+                "partial"
+            };
+            let error = if status == "queued" {
+                "stale_queued_run_recovered_at_panel_startup"
+            } else {
+                "orphaned_scanrun_recovered_at_panel_startup"
+            };
+            let _ = state
+                .run_store
+                .finish_run(
+                    &run.id,
+                    &RunFinish {
+                        status: terminal.to_owned(),
+                        exit_code: None,
+                        error: error.to_owned(),
+                        finished_at: Utc::now(),
+                    },
+                )
+                .await;
+            tracing::warn!(run_id = %run.id, status, %error, "recovered active scanrun");
+        }
+    }
+}
+
+#[cfg(unix)]
+fn terminate_pid_tree(pid: u32) {
+    terminate_unix_tree(pid);
+}
+
+#[cfg(unix)]
+fn pid_matches_run(pid: u32, run_id: &str) -> bool {
+    let Ok(command) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    command
+        .split(|byte| *byte == 0)
+        .any(|arg| arg == run_id.as_bytes())
+}
+
+#[cfg(windows)]
+fn pid_matches_run(pid: u32, run_id: &str) -> bool {
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine"),
+        ])
+        .output();
+    output.is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(run_id))
+}
+
+#[cfg(windows)]
+fn terminate_pid_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
 async fn load_run(state: &AppState, run_id: &str) -> ApiResult<RunRecord> {
     state
         .run_store
@@ -3802,6 +4078,35 @@ mod tests {
             ..ScanRequest::default()
         };
         assert!(build_scan_command(&context(request), &PanelConfig::default()).is_err());
+    }
+
+    #[test]
+    fn command_forwards_run_and_scan_budgets() {
+        let request = ScanRequest {
+            max_run_s: 123,
+            repo_timeout_s: 45,
+            heartbeat_s: 7,
+            progress_timeout_s: 99,
+            ..ScanRequest::default()
+        };
+        let command =
+            build_scan_command(&context(request), &PanelConfig::default()).expect("command builds");
+        assert!(command.windows(2).any(|pair| pair == ["--max-run", "123"]));
+        assert!(
+            command
+                .windows(2)
+                .any(|pair| pair == ["--repo-timeout", "45"])
+        );
+        assert!(
+            command
+                .windows(2)
+                .any(|pair| pair == ["--scan-heartbeat", "7"])
+        );
+        assert!(
+            command
+                .windows(2)
+                .any(|pair| pair == ["--scan-progress-timeout", "99"])
+        );
     }
 
     #[test]
