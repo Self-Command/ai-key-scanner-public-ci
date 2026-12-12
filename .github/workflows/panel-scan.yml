@@ -83,7 +83,7 @@ jobs:
             "queries": [],
             "head_mode": "shallow",
             "head_workers": 4,
-            "history_workers": 6,
+            "history_workers": 3,
             "fetch_workers": 6,
             "repo_timeout_s": 600,
             "advanced_args": ["--max-repos-per-owner", "2", "--clone-timeout", "90", "--kingfisher-jobs", "2"],
