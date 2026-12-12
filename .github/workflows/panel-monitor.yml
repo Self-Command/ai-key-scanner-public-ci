@@ -1,0 +1,55 @@
+name: Panel scan monitor
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Panel run id
+        required: true
+      iterations:
+        description: Number of 30-second polls
+        default: "120"
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Poll the panel API
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          RUN_ID: ${{ inputs.run_id }}
+          ITERATIONS: ${{ inputs.iterations }}
+        run: |
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            "RUN_ID='$RUN_ID' ITERATIONS='$ITERATIONS' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/ai-key-scanner
+          set -a
+          . ./.env
+          set +a
+          BASE="http://127.0.0.1:18000"
+          JAR="$(mktemp)"
+          trap 'rm -f "$JAR"' EXIT
+          CSRF="$(curl -fsS -c "$JAR" "$BASE/api/auth/csrf" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
+          LOGIN="$(curl -fsS -b "$JAR" -c "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d "$(python3 -c 'import json,os; print(json.dumps({"username": os.environ.get("PANEL_ADMIN_USERNAME","admin"), "password": os.environ["PANEL_ADMIN_PASSWORD"]}))')" "$BASE/api/auth/login")"
+          CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
+          for i in $(seq 1 "$ITERATIONS"); do
+            BODY="$(curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID")"
+            printf '%s\n' "$BODY" | python3 -c 'import json,sys; d=json.load(sys.stdin); p=d.get("progress") or {}; print(json.dumps({"i":sys.argv[1],"status":d.get("status"),"elapsed_s":d.get("elapsed_s"),"discovered":p.get("discovered"),"completed":p.get("completed"),"failed":p.get("failed"),"queries_run":p.get("queries_run"),"queries":p.get("queries"),"requests":p.get("requests"),"hits":p.get("hits"),"gated":p.get("gated"),"errors":p.get("errors"),"stage":p.get("stage"),"query":p.get("query"),"repo":p.get("repo"),"terminal_reason":p.get("terminal_reason"),"summary":d.get("summary")}, ensure_ascii=False))' "$i"
+            STATUS="$(printf '%s' "$BODY" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
+            case "$STATUS" in completed|partial|failed|stopped|deleted) break;; esac
+            sleep 30
+          done
+          REMOTE
