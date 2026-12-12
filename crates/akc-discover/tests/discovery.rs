@@ -41,6 +41,82 @@ async fn keyword_discovery_honors_the_wall_clock_deadline() {
 }
 
 #[tokio::test]
+async fn keyword_query_workers_prefetch_a_batch_without_duplicate_admission() {
+    let mock = MockSearch::new(
+        |query: &WidgetQuery| {
+            let name = format!("acme/{}", query.query);
+            Ok(vec![widget_hit(&name)])
+        },
+        |name: &str| Ok(repo_meta(name)),
+    );
+    let mut config = discovery_config(&["alpha", "beta", "gamma", "delta"]);
+    config.max_repos = 4;
+    config.engine.batch_size = 4;
+    config.search.pages = 1;
+    config.search.query_workers = 4;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("parallel discovery run");
+
+    assert_eq!(outcome.repos.len(), 4);
+    assert_eq!(outcome.stats.discovered, 4);
+    assert_eq!(outcome.stats.terminal_reason, "max_repos_reached");
+}
+
+#[tokio::test]
+async fn a_page_abort_advances_to_the_unvisited_page() {
+    let mock = MockSearch::new(
+        |query: &WidgetQuery| match query.page {
+            1 => Ok((0..6)
+                .map(|index| widget_hit(&format!("acme/old{index}")))
+                .collect()),
+            2 => Ok(vec![widget_hit("acme/good")]),
+            _ => Ok(Vec::new()),
+        },
+        |name: &str| {
+            let mut meta = repo_meta(name);
+            if name.starts_with("acme/old") {
+                meta.stars = 10;
+            }
+            Ok(meta)
+        },
+    );
+    let widget_calls = Arc::clone(&mock.widget_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.gate.max_stars = 1;
+    config.engine.batch_size = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+    config.search.pages = 2;
+    config.search.page_size = 6;
+    config.search.detail_workers = 6;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("page cursor discovery");
+
+    assert_eq!(outcome.repos.len(), 1);
+    assert_eq!(outcome.stats.discovered, 1);
+    println!(
+        "widget_calls={:?}",
+        widget_calls.lock().expect("widget calls")
+    );
+    assert!(
+        widget_calls
+            .lock()
+            .expect("widget calls")
+            .iter()
+            .any(|call| call == "alpha#2"),
+        "page 2 was never requested after page 1 abort"
+    );
+}
+
+#[tokio::test]
 async fn target_success_stops_immediately() {
     let done = Arc::new(AtomicU64::new(0));
     let mock = MockSearch::new(

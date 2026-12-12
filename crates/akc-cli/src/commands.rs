@@ -292,7 +292,10 @@ pub(crate) fn resolve_gitee_token() -> Option<String> {
 }
 
 fn read_config_token(path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = std::fs::read_to_string(path)
+        .ok()?
+        .trim_start_matches('\u{feff}')
+        .to_owned();
     let mut in_gitee = false;
     for line in text.lines() {
         let line = line.trim();
@@ -729,3 +732,16 @@ const GUIDE_SECURITY: &str = r#"SECURITY WARNING
   Candidate keys are secrets. Do not put them in logs, analytics, screenshots or
   commit messages. Report leaked keys to the owning vendor through its security
   channel. Scan only repositories you are authorized to inspect."#;
+
+#[cfg(test)]
+mod tests {
+    use super::read_config_token;
+
+    #[test]
+    fn config_token_tolerates_a_utf8_bom() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "\u{feff}[gitee]\ntoken = \"test-token\"\n").expect("write config");
+        assert_eq!(read_config_token(&path).as_deref(), Some("test-token"));
+    }
+}

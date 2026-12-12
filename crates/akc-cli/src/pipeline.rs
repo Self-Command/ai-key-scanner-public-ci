@@ -88,6 +88,13 @@ pub const DETECTOR_KINGFISHER_HISTORY: &str = "kingfisher";
 
 /// Maximum number of discovered repositories waiting for a scan worker.
 pub const DISCOVERY_QUEUE_CAPACITY: usize = 64;
+
+fn discovery_queue_capacity(config: &PipelineConfig) -> usize {
+    usize::try_from(config.params.max_repos)
+        .unwrap_or(DISCOVERY_QUEUE_CAPACITY)
+        .saturating_mul(2)
+        .clamp(DISCOVERY_QUEUE_CAPACITY, 512)
+}
 /// Upper bound for joining an asynchronous per-repository cache cleanup.
 const CLEANUP_JOIN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -659,7 +666,9 @@ impl PipelineConfig {
         config.git_history = git_history;
         config.scope = scope.to_owned();
         config.jobs = self.params.kingfisher_jobs.max(1);
-        config.timeout = Duration::from_secs(self.params.kingfisher_timeout_s.max(1));
+        let repo_timeout = Duration::from_secs(self.params.repo_timeout_s.max(1));
+        config.timeout =
+            Duration::from_secs(self.params.kingfisher_timeout_s.max(1)).min(repo_timeout);
         config.max_file_size_mb = self.kingfisher_max_file_size_mb();
         config.rules_path = non_empty_text(&self.params.kingfisher_rules_path);
         config.rule = non_empty_text(&self.params.kingfisher_rule);
@@ -833,7 +842,8 @@ pub fn run_pipeline(
         .map_err(|source| ledger_error(&ledger, source))?;
 
     ensure_state_db_outside_cache(&config)?;
-    let clone_timeout = Duration::from_secs(config.params.clone_timeout_s.max(1));
+    let clone_timeout = Duration::from_secs(config.params.clone_timeout_s.max(1))
+        .min(Duration::from_secs(config.params.repo_timeout_s.max(1)));
     let cache = GitCache::with_git(
         &config.git_cache_dir,
         Git::new().with_timeout(clone_timeout),
@@ -848,7 +858,7 @@ pub fn run_pipeline(
     } else {
         None
     };
-    let (sender, receiver) = mpsc::sync_channel(DISCOVERY_QUEUE_CAPACITY);
+    let (sender, receiver) = mpsc::sync_channel(discovery_queue_capacity(&config));
     let (feedback_sender, feedback_receiver) = mpsc::channel();
     let feedback_receiver = Arc::new(Mutex::new(feedback_receiver));
     let family_gate = FamilyGate::new();
@@ -1213,6 +1223,7 @@ where
         code_prefilter,
         search: SearchOptions {
             detail_budget: engine_config.detail_budget,
+            query_workers: 4,
             ..SearchOptions::default()
         },
         state_path: Some(run_snapshot_path),

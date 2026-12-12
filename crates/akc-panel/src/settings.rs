@@ -26,7 +26,7 @@ pub const DEFAULTS: [(&str, &str); 10] = [
     ("default_scan_mode", "\"head\""),
     ("kingfisher_bin", "\"\""),
     ("head_workers", "4"),
-    ("history_workers", "2"),
+    ("history_workers", "6"),
     ("validate_findings", "false"),
     ("validation_timeout", "6.0"),
     ("manual_validation_timeout", "30.0"),

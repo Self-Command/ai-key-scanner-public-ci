@@ -2675,7 +2675,7 @@ impl KeywordEngine {
                 if stat.runs == 0 {
                     self.config.probe_pages.min(default)
                 } else {
-                    stat.suggested_pages()
+                    stat.suggested_pages().max(stat.page_cursor).min(default)
                 }
             },
         )
@@ -2741,7 +2741,12 @@ impl KeywordEngine {
         if self.config.word_coverage {
             return self.state.queries.iter().any(|query| {
                 self.is_eligible(query, self.state.scheduler_v2.round)
-                    && self.is_cold_in_context(query)
+                    && (self.is_cold_in_context(query)
+                        || self
+                            .state
+                            .stats
+                            .get(query)
+                            .is_some_and(|stat| stat.page_cursor > 1))
             });
         }
         if self.config.cluster_scheduling && !self.state.scheduler_v3.clusters.is_empty() {
@@ -2762,7 +2767,13 @@ impl KeywordEngine {
                 .any(|cluster| !cluster.cold_attempted);
         }
         self.state.queries.iter().any(|query| {
-            self.is_eligible(query, self.state.scheduler_v2.round) && self.is_cold_in_context(query)
+            self.is_eligible(query, self.state.scheduler_v2.round)
+                && (self.is_cold_in_context(query)
+                    || self
+                        .state
+                        .stats
+                        .get(query)
+                        .is_some_and(|stat| stat.page_cursor > 1))
         })
     }
 
