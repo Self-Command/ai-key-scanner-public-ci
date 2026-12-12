@@ -1,0 +1,2 @@
+# AKC fixture: node_modules is deliberately committed for skip-path coverage.
+*.tmp

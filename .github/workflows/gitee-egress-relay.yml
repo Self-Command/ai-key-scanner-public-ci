@@ -1,0 +1,123 @@
+name: Gitee egress relay
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_minutes:
+        description: How long to keep the relay open
+        required: true
+        default: "360"
+      remote_port:
+        description: Loopback port exposed on the production host
+        required: true
+        default: "19084"
+
+concurrency:
+  group: gitee-egress-relay
+  cancel-in-progress: true
+
+jobs:
+  relay:
+    name: Relay GitHub runner egress to production
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Probe Gitee from runner
+        run: |
+          code=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' \
+            https://api.gitee.com/api/v5/repos/oschina/git-osc)
+          echo "gitee_http=${code}"
+          test "${code}" = "200"
+
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Start HTTP proxy and reverse tunnel
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DURATION_MINUTES: ${{ inputs.duration_minutes }}
+          REMOTE_PORT: ${{ inputs.remote_port }}
+        run: |
+          cat > /tmp/akc-http-connect-proxy.py <<'PY'
+          import asyncio
+
+          async def pipe(reader, writer):
+              try:
+                  while True:
+                      data = await reader.read(65536)
+                      if not data:
+                          break
+                      writer.write(data)
+                      await writer.drain()
+              except Exception:
+                  pass
+              finally:
+                  try:
+                      writer.close()
+                  except Exception:
+                      pass
+
+          async def handle(reader, writer):
+              try:
+                  request = await reader.readuntil(b"\r\n\r\n")
+                  line = request.split(b"\r\n", 1)[0]
+                  method, target, _ = line.split(b" ", 2)
+                  if method != b"CONNECT":
+                      writer.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+                      await writer.drain()
+                      writer.close()
+                      return
+                  host, port = target.decode("ascii").rsplit(":", 1)
+                  upstream_reader, upstream_writer = await asyncio.open_connection(
+                      host, int(port)
+                  )
+                  writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                  await writer.drain()
+                  await asyncio.gather(
+                      pipe(reader, upstream_writer),
+                      pipe(upstream_reader, writer),
+                  )
+              except Exception:
+                  try:
+                      writer.close()
+                  except Exception:
+                      pass
+
+          async def main():
+              server = await asyncio.start_server(handle, "127.0.0.1", 18083)
+              async with server:
+                  await server.serve_forever()
+
+          asyncio.run(main())
+          PY
+          python3 /tmp/akc-http-connect-proxy.py &
+          code=000
+          for _ in $(seq 1 20); do
+            code=$(curl -sS --max-time 10 -x http://127.0.0.1:18083 \
+              -o /dev/null -w '%{http_code}' \
+              https://api.gitee.com/api/v5/repos/oschina/git-osc || true)
+            [ "${code}" = "200" ] && break
+            sleep 1
+          done
+          echo "relay_proxy_http=${code}"
+          test "${code}" = "200"
+          timeout "${DURATION_MINUTES}m" \
+            ssh -N -i ~/.ssh/deploy_key \
+              -o ExitOnForwardFailure=yes \
+              -o ServerAliveInterval=30 \
+              -o ServerAliveCountMax=3 \
+              -R "127.0.0.1:${REMOTE_PORT}:127.0.0.1:18083" \
+              "$DEPLOY_USER@$DEPLOY_HOST"

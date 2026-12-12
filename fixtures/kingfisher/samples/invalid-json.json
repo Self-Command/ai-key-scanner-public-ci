@@ -1,0 +1,1 @@
+{"findings": [{"rule": {"id": "openai-api-key"}, "finding": {"path": "config/settings.env", "line": 3, "snippet": "OPENAI_API_KEY=sk-proj-akcfixture-f8cc50460a44da8fa28da53a

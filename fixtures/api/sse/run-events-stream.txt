@@ -1,0 +1,14 @@
+id: 1
+event: pipeline_start
+data: {"ts": "2026-12-06T02:17:42.123456+00:00", "event": "pipeline_start", "scan_mode": "head", "max_repos": 100, "discovery_mode": "auto"}
+
+id: 2
+event: repo_discovered
+data: {"ts": "2026-12-06T02:17:43.234567+00:00", "event": "repo_discovered", "n": 1, "repo": "example-org/demo-repo", "repo_id": 12345678, "created_at": "2024-01-02T03:04:05+08:00", "stars": 3, "forks": 1, "source": "keyword"}
+
+id: 3
+event: finding
+data: {"ts": "2026-12-06T02:17:45.345678+00:00", "event": "finding", "repo": "example-org/demo-repo", "provider": "openai", "key_type": "api_key", "raw_key": "sk-abc***xyz", "fingerprint": "sha256:0123456789abcdef", "path": "src/config.py", "line": 12, "line_text": "OPENAI_API_KEY = \"sk-abc***xyz\"", "scope": "head", "blob_oid": "", "confidence": 0.92, "status": "UNVERIFIED", "reasons": [], "match_reason": "openai sk- prefix", "is_canary": false, "discovery_query": "OPENAI_API_KEY filename:config.py", "validation_status": "", "validation_method": "", "quota_status": "", "quota_kind": "", "quota_raw": "", "new_fingerprint": true, "ttfh_s": 3.2}
+
+: heartbeat
+

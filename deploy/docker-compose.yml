@@ -1,0 +1,143 @@
+# Docker Compose deployment for the Rust panel (`DESIGN.md` 11).
+#
+#   cd deploy
+#   cp .env.example .env      # then replace every placeholder
+#   docker compose up -d --build
+#
+# Security boundary: api and web listen on 0.0.0.0 inside their containers but
+# are published only on the host loopback (127.0.0.1). PostgreSQL has no host
+# port at all. The browser talks to web; web proxies /api/* to api:8000.
+
+name: gitee-key-scan
+
+x-api: &api
+  image: gitee-key-scan-api:${IMAGE_TAG:-0.1.0}
+  build:
+    context: ..
+    dockerfile: Dockerfile
+    args:
+      KINGFISHER_VERSION: ${KINGFISHER_VERSION:-v2.20.0}
+  init: true
+  restart: unless-stopped
+  environment:
+    # Panel session cookie HMAC key. Must be >= 32 characters; empty is
+    # rejected at startup with a clear error.
+    PANEL_SECRET_KEY: ${PANEL_SECRET_KEY:-}
+    PANEL_COOKIE_SECURE: ${PANEL_COOKIE_SECURE:-false}
+    PANEL_ALLOWED_HOSTS: ${PANEL_ALLOWED_HOSTS:-api,web,localhost,127.0.0.1}
+    PANEL_BIND: 0.0.0.0:8000
+    PANEL_RUNS_DIR: /data/runs
+    PANEL_STATE_DIR: /data/state
+    PANEL_REPORTS_DIR: /data/reports
+    PANEL_WORKSPACE: /data/workspace
+    PANEL_SCANNER_BIN: gitee-key-scan
+    PANEL_KINGFISHER_BIN: ${PANEL_KINGFISHER_BIN:-/opt/kingfisher/kingfisher}
+    PANEL_MAX_ACTIVE_RUNS: ${PANEL_MAX_ACTIVE_RUNS:-4}
+    PANEL_MAX_ACTIVE_RUNS_PER_MODE: ${PANEL_MAX_ACTIVE_RUNS_PER_MODE:-1}
+    # Optional first-run admin bootstrap (see docs/DEPLOY.md).
+    PANEL_ADMIN_USERNAME: ${PANEL_ADMIN_USERNAME:-admin}
+    PANEL_ADMIN_PASSWORD: ${PANEL_ADMIN_PASSWORD:-}
+    # Gitee token is inherited by the panel-spawned scanner. Leave empty to
+    # use config.toml inside the workspace.
+    GITEE_TOKEN: ${GITEE_TOKEN:-}
+    RUST_LOG: ${RUST_LOG:-info}
+    # Full PostgreSQL URL; keep its password in sync with POSTGRES_PASSWORD.
+    # Special characters must be URL-encoded (docs/DEPLOY.md).
+    DATABASE_URL: ${DATABASE_URL}
+  volumes:
+    - panel-data:/data
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-panel}
+      POSTGRES_USER: ${POSTGRES_USER:-panel}
+      # Loopback-only deployment; still replace the default in deploy/.env.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-panel-dev-only-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    shm_size: 256mb
+
+  # One-shot schema migration + first-run admin bootstrap. api waits for it to
+  # exit 0, so a fresh database is migrated before the server accepts requests.
+  # `create-admin` reads PANEL_ADMIN_PASSWORD from the environment; the marker
+  # keeps later `docker compose up` runs from resetting an admin password that
+  # was changed in the UI.
+  migrate:
+    <<: *api
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        akc-panel migrate
+        if [ ! -f /data/.admin-bootstrapped ]; then
+          akc-panel create-admin --username "$${PANEL_ADMIN_USERNAME:-admin}"
+          touch /data/.admin-bootstrapped
+        fi
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    command: ["akc-panel", "serve"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      # Container binds 0.0.0.0:8000; the host publishes loopback only.
+      - "127.0.0.1:${PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 30s
+
+  web:
+    image: gitee-key-scan-web:${IMAGE_TAG:-0.1.0}
+    build:
+      context: ../panel/frontend
+      dockerfile: Dockerfile
+      args:
+        # Baked into the Next.js rewrites at build time and also provided at
+        # runtime for the standalone server.
+        API_PROXY_URL: ${API_PROXY_URL:-http://api:8000}
+    restart: unless-stopped
+    environment:
+      API_PROXY_URL: ${API_PROXY_URL:-http://api:8000}
+      NODE_ENV: production
+      PORT: "3000"
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/login || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  pgdata:
+  panel-data:

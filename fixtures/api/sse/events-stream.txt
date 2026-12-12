@@ -1,0 +1,11 @@
+event: ready
+data: {"status":"connected"}
+
+data: {"topic": "run.status", "data": {"run_id": "3f2a9c1d4e5b60718293a4b5c6d7e8f9", "status": "running"}, "ts": 1796523767.1713805}
+
+data: {"topic": "run.event", "data": {"run_id": "3f2a9c1d4e5b60718293a4b5c6d7e8f9", "event_offset": 3}, "ts": 1796523767.1713805}
+
+data: {"topic": "finding.updated", "data": {"finding_id": 1, "run_id": "3f2a9c1d4e5b60718293a4b5c6d7e8f9"}, "ts": 1796523767.1713805}
+
+: heartbeat
+

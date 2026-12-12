@@ -1,0 +1,36 @@
+{
+  "findings": [
+    {
+      "rule": {
+        "id": "openai-api-key",
+        "name": "OpenAI API Key",
+        "description": "OpenAI API key (fixture rule name)"
+      },
+      "finding": {
+        "snippet": "OPENAI_API_KEY=sk-proj-akcfixture-f8cc50460a44da8fa28da53a",
+        "path": "config/settings.env",
+        "line": 3,
+        "confidence": "high",
+        "validate_command": "printf '%s' 'sk-proj-akcfixture-f8cc50460a44da8fa28da53a'"
+      },
+      "git_metadata": {
+        "commit": {
+          "id": "1111111111111111111111111111111111111111",
+          "date": "2026-01-05T12:20:00Z",
+          "message": "feat(fixture): add synthetic head key"
+        }
+      }
+    }
+  ],
+  "audit": {
+    "repositories": [
+      {
+        "name": "non-zero-fixture",
+        "stats": {
+          "blobs_scanned": 32,
+          "bytes_scanned": 8192
+        }
+      }
+    ]
+  }
+}

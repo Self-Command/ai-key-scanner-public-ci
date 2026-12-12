@@ -1,0 +1,2 @@
+# generated repositories are rebuilt by scripts/generate.sh; never commit them
+.generated/

@@ -1,0 +1,25 @@
+[package]
+name = "akc-discover"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+akc-core = { path = "../akc-core" }
+akc-gitee = { path = "../akc-gitee" }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+fs2 = "0.4"
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true }

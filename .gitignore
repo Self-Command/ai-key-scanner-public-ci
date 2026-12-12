@@ -1,0 +1,43 @@
+/target
+**/target
+
+# local data / secrets
+/config.toml
+/config.local.toml
+.env
+.env.*
+!.env.example
+/panel-data
+/reports
+/scratch
+/tmp
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# fixtures generated at runtime
+/fixtures/tmp
+
+# node (frontend only)
+node_modules/
+.next/
+dist/
+
+# editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Playwright state
+panel/frontend/.auth/
+panel/frontend/test-results/
+panel/frontend/playwright-report/
+
+# local panel login helper (contains a password)
+deploy/PANEL_LOGIN.txt
+
+# isolated worktrees
+/.worktrees/
