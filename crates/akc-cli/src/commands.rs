@@ -258,7 +258,10 @@ fn discovery_out_dir(value: &str) -> String {
 
 /// The production keyword-search backend (Gitee).
 fn production_search() -> Result<SearchBackend, PipelineError> {
-    let mut config = GiteeConfig::default().with_widget_transport(WidgetTransport::Curl);
+    let mut config = GiteeConfig::default()
+        .with_widget_transport(WidgetTransport::Curl)
+        .with_timeout(std::time::Duration::from_secs(12));
+    config.max_attempts = 2;
     if let Ok(value) = std::env::var("AKC_GITEE_QPS")
         && let Ok(qps) = value.trim().parse::<f64>()
         && qps.is_finite()
