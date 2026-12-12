@@ -1,0 +1,71 @@
+name: Panel diag
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Panel run id
+        required: true
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+      - name: Read run artifacts
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            "RUN_ID='$RUN_ID' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/ai-key-scanner
+          set -a
+          . ./.env
+          set +a
+          BASE="http://127.0.0.1:18000"
+          JAR="$(mktemp)"
+          trap 'rm -f "$JAR" /tmp/akc-events.jsonl /tmp/akc-report.json' EXIT
+          CSRF="$(curl -fsS -c "$JAR" "$BASE/api/auth/csrf" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
+          LOGIN="$(curl -fsS -b "$JAR" -c "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d "$(python3 -c 'import json,os; print(json.dumps({"username": os.environ.get("PANEL_ADMIN_USERNAME","admin"), "password": os.environ["PANEL_ADMIN_PASSWORD"]}))')" "$BASE/api/auth/login")"
+          CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
+          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/download/events.jsonl" > /tmp/akc-events.jsonl || true
+          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/download/report.json" > /tmp/akc-report.json || true
+          python3 - <<'PY'
+          import collections, json, os
+          events=[]
+          with open('/tmp/akc-events.jsonl', encoding='utf-8', errors='replace') as f:
+              for line in f:
+                  try:
+                      obj=json.loads(line)
+                  except Exception:
+                      continue
+                  if isinstance(obj, dict): events.append(obj)
+          print('diag events', len(events))
+          names=collections.Counter(str(e.get('event') or e.get('type') or '') for e in events)
+          print('event_counts', json.dumps(names.most_common(30), ensure_ascii=False))
+          starts={}
+          for e in events:
+              p=e.get('payload') if isinstance(e.get('payload'), dict) else e
+              ev=str(e.get('event') or e.get('type') or p.get('event') or '')
+              repo=p.get('repo') or p.get('full_name') or ''
+              if ev in ('repo_scan_start','repo_scan_done','repo_scan_failed','repo_cleanup_done','repo_cleanup_failed','repo_skipped'):
+                  print('event', ev, 'repo', repo, 'duration_s', p.get('duration_s'), 'failure', p.get('failure_kind') or p.get('error') or p.get('reason'), 'query', p.get('discovery_query') or p.get('query'))
+          if os.path.exists('/tmp/akc-report.json'):
+              try:
+                  report=json.load(open('/tmp/akc-report.json'))
+                  print('report_keys', sorted(report.keys()))
+                  print('report_pipeline', json.dumps(report.get('pipeline'), ensure_ascii=False))
+                  print('report_status', json.dumps({k:report.get(k) for k in ('status','completion_reason','shortfall','repos_discovered','repos_done','repos_failed','repos_skipped')}, ensure_ascii=False))
+              except Exception as exc:
+                  print('report_read_error', type(exc).__name__)
+          PY
+          REMOTE
