@@ -41,4 +41,4 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'ps -eo pid,etime,cmd | grep -E "akc|gitee|scan" | grep -v grep || true; echo "---run files---"; ls -lt /data/runs | head -5; echo "---events---"; tail -30 /data/runs/ba91eb189deeea454875cb898e653211/events.jsonl 2>/dev/null || true'"'"''
+            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *akc*|*gitee*|*scan*) echo "$p $c";; esac; fi; done; echo "---run files---"; ls -la /data/runs/ba91eb189deeea454875cb898e653211; echo "---events---"; tail -30 /data/runs/ba91eb189deeea454875cb898e653211/events.jsonl 2>/dev/null || true'"'"''
