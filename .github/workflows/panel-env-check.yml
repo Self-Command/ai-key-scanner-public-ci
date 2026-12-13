@@ -32,4 +32,4 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'for k in GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if [ -n "$(printenv "$k")" ]; then echo "$k=set"; else echo "$k=missing"; fi; done'"'"'; echo "---logs---"; docker compose logs --tail 120 api | grep -E "discovery|gitee|tunnel|WARN|ERROR|panic" || true'
+            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'for k in GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if [ -n "$(printenv "$k")" ]; then echo "$k=set"; else echo "$k=missing"; fi; done'"'"'; echo "---logs---"; docker compose logs --tail 220 api'
