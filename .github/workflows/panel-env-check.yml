@@ -42,3 +42,12 @@ jobs:
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *akc*|*gitee*|*scan*) echo "$p $c";; esac; fi; done; echo "---run files---"; ls -la /data/runs/ba91eb189deeea454875cb898e653211; echo "---stdout---"; tail -100 /data/runs/ba91eb189deeea454875cb898e653211/stdout.log 2>/dev/null || true; echo "---events---"; tail -30 /data/runs/ba91eb189deeea454875cb898e653211/events.jsonl 2>/dev/null || true'"'"''
+
+      - name: Check scanner binary and token visibility
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then grep -a -m1 "tunnel worker timed out" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"'"'"''
