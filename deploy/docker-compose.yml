@@ -42,6 +42,11 @@ x-api: &api
     # Gitee token is inherited by the panel-spawned scanner. Leave empty to
     # use config.toml inside the workspace.
     GITEE_TOKEN: ${GITEE_TOKEN:-}
+    # Optional trojan transport for the so.gitee.com widget. The old Python
+    # deployment already keeps these in /opt/ai-key-scanner/.env; pass them
+    # through unchanged so the Rust scanner can use the same path.
+    GITEE_WIDGET_TUNNEL: ${GITEE_WIDGET_TUNNEL:-}
+    GITEE_WIDGET_TUNNEL_SECRET: ${GITEE_WIDGET_TUNNEL_SECRET:-}
     RUST_LOG: ${RUST_LOG:-info}
     # Full PostgreSQL URL; keep its password in sync with POSTGRES_PASSWORD.
     # Special characters must be URL-encoded (docs/DEPLOY.md).
