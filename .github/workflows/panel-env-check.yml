@@ -60,3 +60,12 @@ jobs:
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then echo -n "client_marker="; grep -a -o -m1 "widget tunnel failed" "$b" || true; echo -n "env_marker="; grep -a -o -m1 "GITEE_WIDGET_TUNNEL" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "secret_container=$(printenv GITEE_WIDGET_TUNNEL_SECRET | wc -c)"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/03132464ee2c700c38ce3d0ef1e56219/stdout.log 2>/dev/null || true'"'"''
+
+      - name: Check stored Gitee token row
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            'cd /opt/ai-key-scanner; docker compose exec -T postgres psql -U "${POSTGRES_USER:-panel}" -d "${POSTGRES_DB:-panel}" -Atc "SELECT key, encrypted, length(value_json) FROM appsetting WHERE key = '\''gitee_token'\'';"'
