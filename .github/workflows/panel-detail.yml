@@ -44,6 +44,29 @@ jobs:
             "$BASE/api/auth/login")"
           CSRF="$(printf '%s' "$LOGIN" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')"
           curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+            "$BASE/api/keywords/live?run_id=$RUN_ID" | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin); s=d.get("snapshot") or {}
+          stats=s.get("stats") or {}
+          rows=[]
+          for q,v in stats.items():
+            if not isinstance(v,dict):
+              continue
+            runs=int(v.get("runs") or 0)
+            if runs:
+              rows.append({"q":q,"runs":runs,"hits":int(v.get("hits") or 0),
+                "accepted":int(v.get("accepted") or 0),
+                "rejected":int(v.get("rejected") or 0),
+                "scans":int(v.get("scans") or 0),
+                "survivors":int(v.get("survivors") or 0),
+                "valid":int(v.get("valid") or 0)})
+          rows.sort(key=lambda x:(-x["runs"],-x["hits"],x["q"]))
+          print(json.dumps({"queries":len(s.get("queries") or []),
+            "stats":len(stats),"seen_queries":len(rows),
+            "cursor":s.get("cursor"),"generation":s.get("generation"),
+            "top":rows[:30]},ensure_ascii=False))
+          '
+          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" \
             "$BASE/api/runs/$RUN_ID" | python3 -c '
           import json,sys
           d=json.load(sys.stdin); p=d.get("progress") or {}
