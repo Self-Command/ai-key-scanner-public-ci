@@ -258,8 +258,12 @@ fn discovery_out_dir(value: &str) -> String {
 
 /// The production keyword-search backend (Gitee).
 fn production_search() -> Result<SearchBackend, PipelineError> {
+    // Keep the widget on the shared Reqwest client. The previous curl
+    // subprocess transport paid process startup, DNS and TLS setup for every
+    // page, so it could not reuse the connection pool and dominated keyword
+    // discovery latency.
     let mut config = GiteeConfig::default()
-        .with_widget_transport(WidgetTransport::Curl)
+        .with_widget_transport(WidgetTransport::Reqwest)
         .with_timeout(std::time::Duration::from_secs(15));
     // Keyword discovery has a per-request hard timeout at the scheduler
     // boundary. Repeating a slow request here multiplies tail latency instead
