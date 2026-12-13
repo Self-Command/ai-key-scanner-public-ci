@@ -1043,7 +1043,10 @@ fn widget_should_fallback(error: &GiteeError) -> bool {
             ]
             .iter()
             .any(|needle| body.to_ascii_lowercase().contains(needle));
-            *status == 405 || (*status == 403 && challenge)
+            *status == 405
+                || *status == 429
+                || (500..=599).contains(status)
+                || (*status == 403 && challenge)
         }
         _ => false,
     }

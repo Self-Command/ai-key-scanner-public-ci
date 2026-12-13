@@ -114,6 +114,11 @@ pub const RANGE_SOURCE: &str = "range";
 /// clearly old results before the exact `created_at` check.
 const KEYWORD_REPO_ID_FLOOR: i64 = 51_530_000;
 
+/// Measured Gitee repository-id slope from the Python baseline.  It is used
+/// only to tighten the keyword id floor inside a recent created-at window;
+/// candidates are still verified by `created_at` through detail calls.
+const KEYWORD_IDS_PER_DAY: i64 = 22_940;
+
 /// Errors returned by the discovery layer.
 #[derive(Debug, Error)]
 pub enum DiscoverError {
@@ -409,7 +414,8 @@ pub struct SearchOptions {
     pub detail_workers: usize,
     /// Concurrent keyword-query prefetch workers.
     pub query_workers: usize,
-    /// Maximum widget detail hydrations per run; 0 means unlimited.
+    /// Maximum widget detail hydrations per run; 0 uses the target-derived
+    /// bounded budget.
     pub detail_budget: usize,
 }
 
@@ -574,13 +580,11 @@ pub struct AutoConfig {
 impl Default for AutoConfig {
     fn default() -> Self {
         Self {
-            channels: vec![
-                DiscoveryChannel::Recent,
-                DiscoveryChannel::LiveWidget,
-                DiscoveryChannel::LiveRepoIds,
-                DiscoveryChannel::Range,
-                DiscoveryChannel::Keyword,
-            ],
+            // Production discovery is keyword-only.  Keep the enum/channel
+            // implementations for explicit, non-production experiments, but
+            // never let the default auto path silently fan out into recent,
+            // live-widget, repo-id, or range discovery.
+            channels: vec![DiscoveryChannel::Keyword],
             recent_queries: vec![
                 "ai".to_owned(),
                 "llm".to_owned(),
@@ -1279,8 +1283,13 @@ impl Discoverer {
         }
         let options = self.config.search.normalized()?;
         let target = u64::from(self.config.target_success);
+        let budget_target = u64::from(self.config.target_success.max(self.config.max_repos));
+        let target_floor = usize::try_from(budget_target)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(20)
+            .max(1);
         let mut detail_budget = if options.detail_budget == 0 {
-            usize::MAX
+            target_floor.min(50_000)
         } else {
             // A 500-repository target cannot be supplied by the old fixed
             // 1,500-detail budget once covered/gated candidates are removed.
@@ -1288,10 +1297,7 @@ impl Discoverer {
             // proportional to a realistic target (20 detail attempts per
             // successful repository). The actual admission rate still decides
             // whether the run is feasible.
-            let target_floor = usize::try_from(target)
-                .unwrap_or(usize::MAX)
-                .saturating_mul(20);
-            options.detail_budget.max(target_floor)
+            options.detail_budget.max(target_floor).min(50_000)
         };
         let mut gate = RepoGate::new(self.config.gate.clone())?;
         let search: &dyn RepoSearch = &*self.search;
@@ -1326,6 +1332,7 @@ impl Discoverer {
         let mut low_yield_batches: u32 = 0;
         let mut last_replenish_round: u32 = 0;
         let mut rounds: u32 = 0;
+        let mut max_observed_repo_id: Option<i64> = None;
         let started_at = Instant::now();
         let max_run_s = self.config.max_run_s;
         let discovery_deadline_reached =
@@ -1420,6 +1427,7 @@ impl Discoverer {
                 ) {
                     stats.window_generation = engine.window_generation();
                     stats.since_days = gate.config().since_days;
+                    seen.clear();
                     stalled = 0;
                     continue;
                 }
@@ -1451,7 +1459,7 @@ impl Discoverer {
                     &options,
                     &gate,
                     &self.pre_admission_skip,
-                    &seen,
+                    &mut seen,
                 );
                 let prefetch = match discovery_remaining() {
                     Some(remaining) => {
@@ -1560,6 +1568,23 @@ impl Discoverer {
                     }
                     last_page_with_hits = page;
                     stats.hits += hits.len() as u64;
+                    if let Some(max_id) = hits
+                        .iter()
+                        .filter(|hit| {
+                            !hit.full_name.is_empty()
+                                && widget_gate_reason(hit, gate.config()).is_none()
+                                && !self
+                                    .pre_admission_skip
+                                    .contains(&hit.full_name.to_lowercase())
+                        })
+                        .filter_map(|hit| hit.repo_id)
+                        .max()
+                    {
+                        max_observed_repo_id =
+                            Some(max_observed_repo_id.map_or(max_id, |old| old.max(max_id)));
+                    }
+                    let candidate_id_floor =
+                        keyword_repo_id_floor(max_observed_repo_id, gate.config().since_days);
                     if !observer(DiscoveryEvent::Progress(discovery_progress(
                         &stats,
                         accepted
@@ -1587,8 +1612,23 @@ impl Discoverer {
                         }
                         let age_would_drop = hit_age_is_older(&hit, cutoff, prefilter_margin);
                         let hit_key = hit.full_name.to_lowercase();
-                        if seen.contains(&hit_key) || !page_seen.insert(hit_key) {
+                        if seen.contains(&hit_key) || !page_seen.insert(hit_key.clone()) {
                             stats.duplicates += 1;
+                            continue;
+                        }
+                        // The Python keyword loop drops clearly old ids before
+                        // paying for `/repos/{owner}/{repo}`.  Keep that
+                        // pruning independent of the age-shadow mode: Shadow
+                        // is for uncertain `last_push_at` values, not for ids
+                        // that are below the calibrated recent-id floor.
+                        if hit
+                            .repo_id
+                            .is_none_or(|repo_id| repo_id < candidate_id_floor)
+                        {
+                            *stats
+                                .prefiltered
+                                .entry("repo_id_floor".to_owned())
+                                .or_default() += 1;
                             continue;
                         }
                         if let Some(reason) = widget_gate_reason(&hit, gate.config()) {
@@ -1599,6 +1639,11 @@ impl Discoverer {
                             .pre_admission_skip
                             .contains(&hit.full_name.to_lowercase())
                         {
+                            // A terminal failure must not be re-emitted on
+                            // every page/round.  The detail path marks it seen
+                            // after a successful lookup; this pre-detail path
+                            // has to do the same.
+                            seen.insert(hit_key);
                             *stats
                                 .prefiltered
                                 .entry("terminal_failure".to_owned())
@@ -1620,19 +1665,18 @@ impl Discoverer {
                                 }
                             }
                         }
-                        if self.config.engine.prefilter_mode == KeywordPrefilterMode::StrictAge
-                            && gate.config().since_days <= 30
-                            && hit
-                                .repo_id
-                                .is_some_and(|repo_id| repo_id < KEYWORD_REPO_ID_FLOOR)
-                        {
-                            *stats
-                                .prefiltered
-                                .entry("repo_id_floor".to_owned())
-                                .or_default() += 1;
-                            continue;
-                        }
                         candidates.push((hit.full_name, age_would_drop));
+                    }
+                    // Match the Python keyword loop's hard per-page cap.  The
+                    // cap is applied after cheap gates so a page with many old
+                    // or duplicate hits cannot consume a query's whole detail
+                    // allowance.
+                    if candidates.len() > 80 {
+                        *stats
+                            .prefiltered
+                            .entry("candidate_cap".to_owned())
+                            .or_default() += (candidates.len() - 80) as u64;
+                        candidates.truncate(80);
                     }
                     if candidates.is_empty() {
                         continue;
@@ -1713,7 +1757,11 @@ impl Discoverer {
                                 stats.errors += 1;
                                 stats.detail_errors += 1;
                                 record_search_error(&mut stats, &error);
-                                seen.remove(&full_name.to_lowercase());
+                                // A failed detail lookup is a per-run negative
+                                // cache entry: repeating the same repository
+                                // from another query only burns the global
+                                // request budget.
+                                seen.insert(full_name.to_lowercase());
                                 if age_would_drop {
                                     stats.shadow_age_unchecked =
                                         stats.shadow_age_unchecked.saturating_add(1);
@@ -1758,7 +1806,6 @@ impl Discoverer {
                                             accepted.as_ref().map_or(stats.admitted, |counter| {
                                                 counter.load(Ordering::Relaxed)
                                             });
-                                        let repo_key = repo.full_name.to_lowercase();
                                         let discovered = DiscoveredRepo {
                                             repo,
                                             query: query.clone(),
@@ -1786,7 +1833,6 @@ impl Discoverer {
                                                 stats.admitted = stats.discovered;
                                             }
                                         } else {
-                                            seen.remove(&repo_key);
                                             query_rejections = query_rejections.saturating_add(1);
                                         }
                                         if !observed {
@@ -1807,9 +1853,6 @@ impl Discoverer {
                             }
                             GateDecision::Reject(reason) => {
                                 query_rejections = query_rejections.saturating_add(1);
-                                if reason == GateReason::TooOld {
-                                    seen.remove(&repo.full_name.to_lowercase());
-                                }
                                 engine.record_keyword_rejection(&query);
                                 record_gate_rejection(&mut stats, reason);
                             }
@@ -1876,6 +1919,7 @@ impl Discoverer {
                     ) {
                         stats.window_generation = engine.window_generation();
                         stats.since_days = gate.config().since_days;
+                        seen.clear();
                         stalled = 0;
                         engine.reset_stalled();
                         continue;
@@ -2141,12 +2185,21 @@ impl Discoverer {
             completed,
             code_search: _,
             accepted: _,
-            pre_admission_skip: _,
+            pre_admission_skip,
             feedback: _,
         } = self;
         let search: &dyn RepoSearch = &*search;
         let target = u64::from(config.target_success);
         let max_repos = u64::from(config.max_repos);
+        let target_floor = usize::try_from(config.target_success.max(config.max_repos))
+            .unwrap_or(usize::MAX)
+            .saturating_mul(20)
+            .max(1);
+        let auto_detail_budget = if options.detail_budget == 0 {
+            target_floor.min(50_000)
+        } else {
+            options.detail_budget.max(target_floor).min(50_000)
+        };
         let mut run = AutoRun {
             search,
             config: &config,
@@ -2160,6 +2213,7 @@ impl Discoverer {
             seen_owners: HashSet::new(),
             completed,
             accepted,
+            detail_budget: auto_detail_budget,
             started_at: Instant::now(),
             target,
             max_repos,
@@ -2170,6 +2224,8 @@ impl Discoverer {
             supply_level: 0,
             prefix_offset: 0,
             feedback,
+            pre_admission_skip,
+            max_observed_repo_id: None,
         };
         run.stats.queries_total = u64::try_from(run.engine.query_count()).unwrap_or(u64::MAX);
         run.stats.admitted = run.admitted_count();
@@ -2177,6 +2233,11 @@ impl Discoverer {
         run.stats.owner_cap = run.gate.config().max_repos_per_owner;
         run.stats.max_stars = run.gate.config().max_stars;
         run.stats.max_forks = run.gate.config().max_forks;
+        run.engine.set_context_signature(keyword_context_signature(
+            &config,
+            run.gate.config(),
+            &run.options,
+        ));
         for channel in &config.auto.channels {
             run.stats
                 .channel_yields
@@ -2206,6 +2267,7 @@ struct AutoRun<'a> {
     seen_owners: HashSet<String>,
     completed: Option<CompletedCounter>,
     accepted: Option<Arc<AtomicU64>>,
+    detail_budget: usize,
     started_at: Instant,
     target: u64,
     max_repos: u64,
@@ -2216,6 +2278,8 @@ struct AutoRun<'a> {
     supply_level: u32,
     prefix_offset: usize,
     feedback: Option<Arc<Mutex<Receiver<QueryFeedback>>>>,
+    pre_admission_skip: HashSet<String>,
+    max_observed_repo_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -2679,7 +2743,9 @@ impl AutoRun<'_> {
                     }
                 };
                 if hits.is_empty() {
-                    break;
+                    // An empty page does not prove the next page is empty;
+                    // this matches Python's per-page continue semantics.
+                    continue;
                 }
                 self.stats.hits += hits.len() as u64;
                 self.emit_progress(observer, "widget", channel, query, page);
@@ -2704,6 +2770,15 @@ impl AutoRun<'_> {
                     candidates.push(hit.full_name);
                 }
                 candidates.truncate(80);
+                if candidates.len() > self.detail_budget {
+                    *self
+                        .stats
+                        .prefiltered
+                        .entry("detail_budget".to_owned())
+                        .or_default() += (candidates.len() - self.detail_budget) as u64;
+                    candidates.truncate(self.detail_budget);
+                }
+                self.detail_budget = self.detail_budget.saturating_sub(candidates.len());
                 let search = self.search;
                 let detail_futures = candidates.into_iter().map(|full_name| async move {
                     let result = search.repo_detail(&full_name).await;
@@ -2759,7 +2834,16 @@ impl AutoRun<'_> {
     {
         let search = self.search;
         let workers = self.config.auto.repo_id_workers.max(1);
-        let futures = ids.iter().copied().map(|repo_id| async move {
+        let take = ids.len().min(self.detail_budget);
+        if take < ids.len() {
+            *self
+                .stats
+                .prefiltered
+                .entry("detail_budget".to_owned())
+                .or_default() += (ids.len() - take) as u64;
+        }
+        self.detail_budget = self.detail_budget.saturating_sub(take);
+        let futures = ids.iter().copied().take(take).map(|repo_id| async move {
             let result = search.repo_detail_id(repo_id).await;
             (repo_id, result)
         });
@@ -2977,6 +3061,29 @@ impl AutoRun<'_> {
             observed: true,
             ..PageActivity::default()
         };
+        let observed_max_id = hits
+            .iter()
+            .filter(|hit| {
+                !hit.full_name.is_empty()
+                    && widget_gate_reason(hit, self.gate.config()).is_none()
+                    && !self
+                        .pre_admission_skip
+                        .contains(&hit.full_name.to_lowercase())
+            })
+            .filter_map(|hit| hit.repo_id)
+            .max();
+        if let Some(max_id) = observed_max_id {
+            self.max_observed_repo_id = Some(
+                self.max_observed_repo_id
+                    .map_or(max_id, |previous| previous.max(max_id)),
+            );
+        }
+        let candidate_id_floor =
+            keyword_repo_id_floor(self.max_observed_repo_id, self.gate.config().since_days);
+        let cutoff = self.gate.cutoff();
+        let prefilter_margin = TimeDelta::seconds(
+            i64::try_from(self.config.engine.prefilter_safety_margin_secs).unwrap_or(i64::MAX),
+        );
         let mut candidates = Vec::new();
         let mut page_seen: HashSet<String> = HashSet::new();
         for hit in hits {
@@ -2984,13 +3091,65 @@ impl AutoRun<'_> {
                 continue;
             }
             let key = hit.full_name.to_lowercase();
-            if self.seen.contains(&key) || !page_seen.insert(key) {
+            if self.seen.contains(&key) || !page_seen.insert(key.clone()) {
                 self.stats.duplicates += 1;
                 continue;
+            }
+            if hit
+                .repo_id
+                .is_none_or(|repo_id| repo_id < candidate_id_floor)
+            {
+                *self
+                    .stats
+                    .prefiltered
+                    .entry("repo_id_floor".to_owned())
+                    .or_default() += 1;
+                continue;
+            }
+            if let Some(reason) = widget_gate_reason(&hit, self.gate.config()) {
+                *self.stats.prefiltered.entry(reason.to_owned()).or_default() += 1;
+                continue;
+            }
+            if self.pre_admission_skip.contains(&key) {
+                self.seen.insert(key);
+                *self
+                    .stats
+                    .prefiltered
+                    .entry("terminal_failure".to_owned())
+                    .or_default() += 1;
+                continue;
+            }
+            let age_would_drop = hit_age_is_older(&hit, cutoff, prefilter_margin);
+            if age_would_drop {
+                match self.config.engine.prefilter_mode {
+                    KeywordPrefilterMode::Shadow => {
+                        self.stats.shadow_age_would_drop =
+                            self.stats.shadow_age_would_drop.saturating_add(1);
+                    }
+                    KeywordPrefilterMode::StrictAge => {
+                        *self
+                            .stats
+                            .prefiltered
+                            .entry("older_than_window".to_owned())
+                            .or_default() += 1;
+                        continue;
+                    }
+                }
             }
             candidates.push(hit.full_name);
         }
         candidates.truncate(80);
+        if self.detail_budget != usize::MAX && candidates.len() > self.detail_budget {
+            *self
+                .stats
+                .prefiltered
+                .entry("detail_budget".to_owned())
+                .or_default() += (candidates.len() - self.detail_budget) as u64;
+            candidates.truncate(self.detail_budget);
+        }
+        if self.detail_budget != usize::MAX {
+            self.detail_budget = self.detail_budget.saturating_sub(candidates.len());
+        }
         let search = self.search;
         let detail_futures = candidates.into_iter().map(|full_name| async move {
             let result = search.repo_detail(&full_name).await;
@@ -3344,7 +3503,7 @@ async fn prefetch_keyword_batch(
     options: &SearchOptions,
     gate: &RepoGate,
     pre_admission_skip: &HashSet<String>,
-    seen: &HashSet<String>,
+    seen: &mut HashSet<String>,
 ) -> KeywordPrefetch {
     let mut page_specs = Vec::new();
     for (query_index, (_start_page, page_limit)) in plans.iter().enumerate() {
@@ -3381,6 +3540,19 @@ async fn prefetch_keyword_batch(
     let prefilter_margin = TimeDelta::seconds(
         i64::try_from(engine.config().prefilter_safety_margin_secs).unwrap_or(i64::MAX),
     );
+    let observed_max_id = pages
+        .iter()
+        .flat_map(|items| items.iter())
+        .filter_map(|(_page, result)| result.as_ref().ok())
+        .flat_map(|hits| hits.iter())
+        .filter(|hit| {
+            !hit.full_name.is_empty()
+                && widget_gate_reason(hit, gate.config()).is_none()
+                && !pre_admission_skip.contains(&hit.full_name.to_lowercase())
+        })
+        .filter_map(|hit| hit.repo_id)
+        .max();
+    let candidate_id_floor = keyword_repo_id_floor(observed_max_id, gate.config().since_days);
     let mut claimed: HashSet<String> = HashSet::new();
     let mut candidates: Vec<(String, bool)> = Vec::new();
     for (query_index, _) in batch.iter().enumerate() {
@@ -3389,6 +3561,7 @@ async fn prefetch_keyword_batch(
                 continue;
             };
             let mut page_seen: HashSet<String> = HashSet::new();
+            let mut page_candidates: Vec<(String, bool)> = Vec::new();
             for hit in hits {
                 if hit.full_name.is_empty() {
                     continue;
@@ -3397,8 +3570,15 @@ async fn prefetch_keyword_batch(
                 let hit_key = hit.full_name.to_lowercase();
                 if seen.contains(&hit_key)
                     || !page_seen.insert(hit_key.clone())
-                    || !claimed.insert(hit_key)
+                    || !claimed.insert(hit_key.clone())
                 {
+                    continue;
+                }
+                if hit
+                    .repo_id
+                    .is_none_or(|repo_id| repo_id < candidate_id_floor)
+                {
+                    claimed.remove(&hit.full_name.to_lowercase());
                     continue;
                 }
                 if widget_gate_reason(hit, gate.config()).is_some() {
@@ -3406,6 +3586,7 @@ async fn prefetch_keyword_batch(
                     continue;
                 }
                 if pre_admission_skip.contains(&hit.full_name.to_lowercase()) {
+                    seen.insert(hit_key);
                     claimed.remove(&hit.full_name.to_lowercase());
                     continue;
                 }
@@ -3415,27 +3596,25 @@ async fn prefetch_keyword_batch(
                     claimed.remove(&hit.full_name.to_lowercase());
                     continue;
                 }
-                if engine.config().prefilter_mode == KeywordPrefilterMode::StrictAge
-                    && gate.config().since_days <= 30
-                    && hit
-                        .repo_id
-                        .is_some_and(|repo_id| repo_id < KEYWORD_REPO_ID_FLOOR)
-                {
-                    claimed.remove(&hit.full_name.to_lowercase());
-                    continue;
-                }
-                candidates.push((hit.full_name.clone(), age_would_drop));
+                page_candidates.push((hit.full_name.clone(), age_would_drop));
             }
+            page_candidates.truncate(80);
+            candidates.extend(page_candidates);
         }
     }
 
     // Keep prefetch speculative and bounded. Waiting for every candidate in a
     // batch turns the first admission into a full detail barrier, which is
     // worse than serial discovery on the slow Gitee detail path.
-    let max_candidates = options
+    let speculative = options
         .detail_workers
         .max(1)
         .saturating_mul(options.query_workers.max(1));
+    let max_candidates = if options.detail_budget == 0 {
+        speculative
+    } else {
+        speculative.min(options.detail_budget)
+    };
     candidates.truncate(max_candidates);
     let detail_futures = candidates.into_iter().map(|(full_name, age_would_drop)| {
         let key = full_name.to_lowercase();
@@ -3504,6 +3683,25 @@ fn hit_age_is_older(
     margin: TimeDelta,
 ) -> bool {
     crate::gate::parse_timestamp(&hit.last_push_at).is_some_and(|pushed| pushed < cutoff - margin)
+}
+
+fn keyword_repo_id_floor(max_observed_id: Option<i64>, since_days: u32) -> i64 {
+    if since_days > 30 {
+        // Keep the Python-compatible static floor for long windows.  The
+        // dynamic slope is only meaningful for recent windows; disabling the
+        // floor here would silently reintroduce the old-candidate flood.
+        return KEYWORD_REPO_ID_FLOOR;
+    }
+    let days = i64::from(since_days.max(1));
+    // A 20% margin makes the estimate conservative: a wrong-but-newer floor
+    // only costs a few details, while a too-low floor defeats the pruning.
+    let estimated_span = KEYWORD_IDS_PER_DAY
+        .saturating_mul(days.saturating_add(1))
+        .saturating_mul(12)
+        / 10;
+    max_observed_id.map_or(KEYWORD_REPO_ID_FLOOR, |max_id| {
+        KEYWORD_REPO_ID_FLOOR.max(max_id.saturating_sub(estimated_span))
+    })
 }
 
 fn widget_gate_reason<'a>(hit: &WidgetHit, gate: &'a GateConfig) -> Option<&'a str> {

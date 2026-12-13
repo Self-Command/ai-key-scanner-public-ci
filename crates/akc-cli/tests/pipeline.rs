@@ -174,7 +174,7 @@ fn widget_hit(meta: &RepoMeta) -> WidgetHit {
         .map_or("acme", |(owner, _)| owner)
         .to_owned();
     WidgetHit {
-        repo_id: meta.repo_id,
+        repo_id: Some(60_000_000),
         full_name: meta.full_name.clone(),
         owner,
         url: meta.html_url.clone(),

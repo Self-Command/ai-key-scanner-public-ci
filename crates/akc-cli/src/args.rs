@@ -112,7 +112,7 @@ pub struct SharedArgs {
     /// Discovery channel chain: auto, keyword or range-id.
     #[arg(
         long,
-        default_value = "auto",
+        default_value = "keyword",
         value_parser = parse_discovery_mode,
         value_name = "auto|keyword|range-id"
     )]

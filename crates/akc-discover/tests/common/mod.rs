@@ -179,7 +179,7 @@ pub fn widget_hit(full_name: &str) -> WidgetHit {
         .map_or("acme", |(owner, _)| owner)
         .to_owned();
     WidgetHit {
-        repo_id: Some(1),
+        repo_id: Some(60_000_000),
         full_name: full_name.to_owned(),
         owner,
         url: format!("https://gitee.com/{full_name}"),

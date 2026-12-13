@@ -188,7 +188,8 @@ pub struct KeywordConfig {
     /// Pages requested per query during coverage-only search.
     #[serde(default = "default_coverage_pages")]
     pub coverage_pages_per_query: i64,
-    /// Maximum widget detail hydrations per run; 0 means unlimited.
+    /// Maximum widget detail hydrations per run; 0 uses the target-derived
+    /// bounded budget.
     #[serde(default = "default_detail_budget")]
     pub detail_budget: i64,
     /// Exploration ratio.
@@ -313,7 +314,8 @@ pub struct KeywordConfigUpdate {
     /// Pages requested per query during coverage-only search.
     #[serde(default = "default_coverage_pages")]
     pub coverage_pages_per_query: i64,
-    /// Maximum widget detail hydrations per run; 0 means unlimited.
+    /// Maximum widget detail hydrations per run; 0 uses the target-derived
+    /// bounded budget.
     #[serde(default = "default_detail_budget")]
     pub detail_budget: i64,
     /// Exploration ratio.

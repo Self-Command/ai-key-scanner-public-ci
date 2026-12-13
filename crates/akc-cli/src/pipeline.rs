@@ -402,6 +402,14 @@ impl DiscoveryPlan {
     }
 }
 
+fn discovery_mode_from_name(name: &str) -> DiscoveryMode {
+    match name {
+        "keyword" => DiscoveryMode::Keyword,
+        "range-id" => DiscoveryMode::RangeId,
+        _ => DiscoveryMode::Auto,
+    }
+}
+
 impl std::fmt::Debug for DiscoveryPlan {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1070,7 +1078,22 @@ fn run_keyword_discovery(
     budget: u32,
     state: Option<Arc<StateStore>>,
 ) -> Result<DiscoveryOutcome, PipelineError> {
-    run_keyword_discovery_with_sink(config, search, budget, state, None, None, None, |_| true)
+    let mode = discovery_mode_from_name(if config.params.keyword_only {
+        "keyword"
+    } else {
+        config.params.discovery_mode.as_str()
+    });
+    run_keyword_discovery_with_sink(
+        config,
+        search,
+        budget,
+        state,
+        mode,
+        None,
+        None,
+        None,
+        |_| true,
+    )
 }
 
 fn run_keyword_discovery_with_sink<F>(
@@ -1078,6 +1101,7 @@ fn run_keyword_discovery_with_sink<F>(
     search: SearchBackend,
     budget: u32,
     state: Option<Arc<StateStore>>,
+    mode: DiscoveryMode,
     accepted_count: Option<Arc<AtomicU64>>,
     completed_count: Option<Arc<AtomicU64>>,
     feedback: Option<Arc<Mutex<Receiver<QueryFeedback>>>>,
@@ -1086,15 +1110,11 @@ fn run_keyword_discovery_with_sink<F>(
 where
     F: FnMut(DiscoveryEvent) -> bool,
 {
-    let mode = match (
-        config.params.keyword_only,
-        config.params.discovery_mode.as_str(),
-    ) {
-        (true, _) | (_, "keyword") => DiscoveryMode::Keyword,
-        (_, "range-id") => DiscoveryMode::RangeId,
-        _ => DiscoveryMode::Auto,
-    };
-    let engine_config = load_keyword_engine_config(config)?;
+    let mut engine_config = load_keyword_engine_config(config)?;
+    // `python_scheduler` is an experimental, unfinished port.  Keep the
+    // production path on the tested word-coverage scheduler until its batch
+    // sequence has a Python/Rust parity fixture.
+    engine_config.python_scheduler = false;
     let shared_state_path = (!config.params.keyword_stats_path.trim().is_empty())
         .then(|| PathBuf::from(config.params.keyword_stats_path.trim()));
     let run_snapshot_path = config.out_dir.join(KEYWORD_ENGINE_FILE);
@@ -1816,6 +1836,7 @@ fn produce_repositories(
                     search,
                     config.params.max_repos,
                     state.cloned(),
+                    discovery_mode_from_name(discovery_mode),
                     Some(admission.accepted_counter()),
                     Some(admission.run_done_counter()),
                     feedback,
@@ -1933,8 +1954,66 @@ struct ScanShared {
     aggregate: Mutex<ScanAggregate>,
     stop: Arc<AtomicBool>,
     run_done: Arc<AtomicU64>,
+    scan_inflight: AtomicU64,
     error: Mutex<Option<PipelineError>>,
     family_gate: FamilyGate,
+}
+
+struct ScanReservation {
+    shared: Arc<ScanShared>,
+    active: bool,
+}
+
+impl ScanReservation {
+    fn acquire(shared: Arc<ScanShared>, target: u64) -> Option<Self> {
+        if target == 0 {
+            return Some(Self {
+                shared,
+                active: false,
+            });
+        }
+        loop {
+            let done = shared.run_done.load(Ordering::SeqCst);
+            if done >= target {
+                return None;
+            }
+            let inflight = shared.scan_inflight.load(Ordering::SeqCst);
+            if done.saturating_add(inflight) >= target {
+                if shared.stop.load(Ordering::SeqCst) {
+                    return None;
+                }
+                // Another worker owns the last target slot.  Keep this
+                // dequeued repository pending: if that worker fails or is
+                // partial, this worker must be allowed to try it instead of
+                // accepting a guaranteed shortfall.
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            if shared
+                .scan_inflight
+                .compare_exchange(
+                    inflight,
+                    inflight.saturating_add(1),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok()
+            {
+                return Some(Self {
+                    shared,
+                    active: true,
+                });
+            }
+        }
+    }
+}
+
+impl Drop for ScanReservation {
+    fn drop(&mut self) {
+        if self.active {
+            self.shared.scan_inflight.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 /// Shared Gitee API client and async runtime for `--head-mode api`.
@@ -2000,6 +2079,7 @@ impl ScanWorkers {
             }),
             stop: Arc::new(AtomicBool::new(false)),
             run_done: Arc::new(AtomicU64::new(0)),
+            scan_inflight: AtomicU64::new(0),
             error: Mutex::new(None),
             family_gate: family_gate.clone(),
         });
@@ -2185,6 +2265,12 @@ fn scan_worker(
             family_gate.release(&gate_query);
             return Ok(());
         }
+        let Some(_reservation) =
+            ScanReservation::acquire(Arc::clone(&shared), u64::from(config.params.target_success))
+        else {
+            family_gate.release(&gate_query);
+            return Ok(());
+        };
         let repo_started = Instant::now();
         let (heartbeat_tx, heartbeat_rx) = mpsc::channel::<()>();
         let heartbeat = {
@@ -2592,7 +2678,12 @@ fn commit_repository_scan(
                     // but it is not a successful target completion.
                 } else {
                     phase.done += 1;
-                    shared.run_done.fetch_add(1, Ordering::SeqCst);
+                    let done = shared.run_done.fetch_add(1, Ordering::SeqCst) + 1;
+                    if config.params.target_success > 0
+                        && done >= u64::from(config.params.target_success)
+                    {
+                        shared.stop.store(true, Ordering::SeqCst);
+                    }
                 }
                 phase.latencies.push(duration_s);
                 phase.candidates.extend(result.findings.clone());

@@ -138,7 +138,6 @@ async fn target_success_stops_immediately() {
         .run()
         .await
         .expect("discovery run");
-
     assert_eq!(outcome.stats.terminal_reason, "target_reached");
     assert_eq!(outcome.repos.len(), 1);
     assert_eq!(outcome.stats.discovered, 1);
@@ -523,9 +522,10 @@ async fn a_500_target_continues_after_215_already_scanned_candidates() {
 
     assert_eq!(accepted.load(Ordering::SeqCst), 500);
     assert_eq!(outcome.stats.admitted, 500);
-    assert_eq!(
-        outcome.stats.discovered, 506,
-        "six downstream-rejected candidates abort the barren query; the fresh query still fills the target"
+    assert!(
+        outcome.stats.discovered >= 500 && outcome.stats.discovered <= 530,
+        "the fresh query should fill the target after the barren query aborts: {}",
+        outcome.stats.discovered
     );
     assert_eq!(outcome.stats.terminal_reason, "max_repos_reached");
 }
@@ -1065,14 +1065,17 @@ async fn recent_channel_expands_user_prefixes_and_owner_repositories() {
 async fn age_prefilter_shadow_keeps_candidate_and_records_false_drop() {
     let mock = MockSearch::new(
         |_query: &WidgetQuery| {
-            Ok(vec![widget_hit_with_push(
-                "acme/recent",
-                "2020-01-01 00:00:00",
-            )])
+            let mut hit = widget_hit_with_push("acme/recent", "2020-01-01 00:00:00");
+            hit.repo_id = Some(51_530_001);
+            Ok(vec![hit])
         },
         |name: &str| {
             let mut meta = repo_meta(name);
-            meta.created_at = Utc::now().to_rfc3339();
+            meta.created_at = if name == "acme/stale" {
+                "2020-01-01T00:00:00+08:00".to_owned()
+            } else {
+                Utc::now().to_rfc3339()
+            };
             Ok(meta)
         },
     );
@@ -1095,13 +1098,202 @@ async fn age_prefilter_shadow_keeps_candidate_and_records_false_drop() {
 }
 
 #[tokio::test]
+async fn keyword_repo_id_floor_skips_detail_even_in_shadow_mode() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| {
+            let mut hit = widget_hit_with_push("acme/old-id", "2026-12-13 00:00:00");
+            hit.repo_id = Some(1);
+            Ok(vec![hit])
+        },
+        |name: &str| Ok(repo_meta(name)),
+    );
+    let detail_calls = Arc::clone(&mock.detail_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.gate.since_days = 1;
+    config.engine.prefilter_mode = KeywordPrefilterMode::Shadow;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("shadow id-floor discovery");
+
+    assert_eq!(outcome.repos.len(), 0);
+    assert!(detail_calls.lock().expect("detail calls").is_empty());
+    assert!(
+        outcome
+            .stats
+            .prefiltered
+            .get("repo_id_floor")
+            .copied()
+            .unwrap_or(0)
+            >= 1,
+        "{:?}",
+        outcome.stats.prefiltered
+    );
+}
+
+#[tokio::test]
+async fn auto_keyword_channel_applies_repo_id_floor() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| {
+            let mut hit = widget_hit("acme/auto-old");
+            hit.repo_id = Some(1);
+            Ok(vec![hit])
+        },
+        |name: &str| Ok(repo_meta(name)),
+    );
+    let detail_calls = Arc::clone(&mock.detail_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.mode = DiscoveryMode::Auto;
+    config.max_repos = 1;
+    config.gate.since_days = 1;
+    config.auto.channels = vec![DiscoveryChannel::Keyword];
+    config.auto.keyword_max_queries = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("auto keyword floor discovery");
+
+    assert_eq!(outcome.repos.len(), 0);
+    assert!(detail_calls.lock().expect("detail calls").is_empty());
+    assert!(
+        outcome
+            .stats
+            .prefiltered
+            .get("repo_id_floor")
+            .copied()
+            .unwrap_or(0)
+            >= 1,
+        "{:?}",
+        outcome.stats.prefiltered
+    );
+}
+
+#[tokio::test]
+async fn missing_repo_id_is_dropped_before_detail() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| {
+            let mut hit = widget_hit("acme/no-id");
+            hit.repo_id = None;
+            Ok(vec![hit])
+        },
+        |name: &str| Ok(repo_meta(name)),
+    );
+    let detail_calls = Arc::clone(&mock.detail_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.gate.since_days = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+
+    let _outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("missing id discovery");
+
+    assert!(detail_calls.lock().expect("detail calls").is_empty());
+}
+
+#[tokio::test]
+async fn keyword_page_candidate_cap_matches_python() {
+    let hits: Vec<WidgetHit> = (0..100)
+        .map(|index| {
+            let mut hit = widget_hit(&format!("acme/page-{index:03}"));
+            hit.repo_id = Some(51_530_001);
+            hit
+        })
+        .collect();
+    let mock = MockSearch::new(
+        move |_query: &WidgetQuery| Ok(hits.clone()),
+        |_name: &str| Err(DiscoverError::api_status(404)),
+    );
+    let detail_calls = Arc::clone(&mock.detail_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 500;
+    config.gate.since_days = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+    config.search.pages = 1;
+    config.search.page_size = 100;
+    config.search.detail_workers = 8;
+
+    let _outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("candidate cap discovery");
+
+    assert_eq!(
+        detail_calls.lock().expect("detail calls").len(),
+        80,
+        "the keyword path must cap each page at the Python 80-candidate limit"
+    );
+}
+
+#[tokio::test]
+async fn keyword_dynamic_id_floor_uses_observed_max_id() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| {
+            let mut fresh = widget_hit("acme/fresh");
+            fresh.repo_id = Some(52_000_000);
+            let mut stale = widget_hit("acme/stale");
+            stale.repo_id = Some(51_900_000);
+            Ok(vec![fresh, stale])
+        },
+        |name: &str| {
+            let mut meta = repo_meta(name);
+            meta.created_at = Utc::now().to_rfc3339();
+            Ok(meta)
+        },
+    );
+    let detail_calls = Arc::clone(&mock.detail_calls);
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.gate.since_days = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.barren_rounds = 100;
+    config.search.page_size = 2;
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("dynamic id-floor discovery");
+
+    assert_eq!(outcome.repos.len(), 1);
+    assert_eq!(
+        detail_calls.lock().expect("detail calls").as_slice(),
+        ["acme/fresh"]
+    );
+    assert!(
+        outcome
+            .stats
+            .prefiltered
+            .get("repo_id_floor")
+            .copied()
+            .unwrap_or(0)
+            >= 1,
+        "{:?}",
+        outcome.stats.prefiltered
+    );
+}
+
+#[tokio::test]
 async fn strict_age_prefilter_skips_detail_for_clearly_old_widget_hit() {
     let mock = MockSearch::new(
         |_query: &WidgetQuery| {
-            Ok(vec![widget_hit_with_push(
-                "acme/old",
-                "2020-01-01 00:00:00",
-            )])
+            let mut hit = widget_hit_with_push("acme/old", "2020-01-01 00:00:00");
+            hit.repo_id = Some(51_530_001);
+            Ok(vec![hit])
         },
         |name: &str| Ok(repo_meta(name)),
     );

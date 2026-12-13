@@ -308,6 +308,8 @@ pub struct KeywordEngineConfig {
     pub cold_ratio: f64,
     /// Use the balanced word-level scheduler instead of cluster-only cold selection.
     pub word_coverage: bool,
+    /// Use the 0.3.0-style priority/fresh/productive/known scheduler.
+    pub python_scheduler: bool,
     /// Share of the remaining batch slots reserved for fairness debt.
     pub fair_ratio: f64,
     /// Minimum number of scheduling rounds between selections of one query.
@@ -366,7 +368,8 @@ pub struct KeywordEngineConfig {
     pub coverage_budget_queries: u32,
     /// Pages requested per query when running discovery-only coverage.
     pub coverage_pages_per_query: u32,
-    /// Maximum widget detail hydrations in one discovery run; 0 means unlimited.
+    /// Maximum widget detail hydrations in one discovery run; 0 uses the
+    /// target-derived bounded budget.
     pub detail_budget: usize,
     /// Schedule `(provider, intent)` clusters instead of raw strings.
     pub cluster_scheduling: bool,
@@ -419,6 +422,7 @@ impl Default for KeywordEngineConfig {
             explore_ratio: 0.3,
             cold_ratio: 0.5,
             word_coverage: true,
+            python_scheduler: false,
             fair_ratio: 0.35,
             repeat_gap_rounds: 2,
             barren_rounds: 3,
@@ -1300,9 +1304,20 @@ impl KeywordEngine {
         if added.is_empty() {
             return 0;
         }
-        let mut ordered = self.state.queries.clone();
-        ordered.extend(added.iter().cloned());
-        self.state.queries = dedupe_queries(ordered);
+        if self.config.python_scheduler {
+            let mut ordered = added.clone();
+            ordered.extend(self.state.queries.clone());
+            self.state.queries = dedupe_queries(ordered);
+            for query in &added {
+                if !self.priority.iter().any(|item| item == query) {
+                    self.priority.push(query.clone());
+                }
+            }
+        } else {
+            let mut ordered = self.state.queries.clone();
+            ordered.extend(added.iter().cloned());
+            self.state.queries = dedupe_queries(ordered);
+        }
         sync_clusters(&mut self.state, &self.config);
         sync_families(&mut self.state);
         for query in &added {
@@ -1361,6 +1376,9 @@ impl KeywordEngine {
         } else {
             size
         };
+        if self.config.python_scheduler {
+            return self.next_python_batch(size);
+        }
         if self.config.word_coverage {
             return self.next_balanced_batch(size);
         }
@@ -1452,6 +1470,152 @@ impl KeywordEngine {
         }
         batch.truncate(size);
         self.state.scheduler_v2.revision = self.state.scheduler_v2.revision.saturating_add(1);
+        batch
+    }
+
+    fn next_python_batch(&mut self, size: usize) -> Vec<String> {
+        self.tick_python_cooldowns();
+        self.state.scheduler_v2.round = self.state.scheduler_v2.round.saturating_add(1);
+        self.state.scheduler_v4.round = self.state.scheduler_v2.round;
+        let now = self.state.scheduler_v2.round;
+        let eligible: Vec<String> = self
+            .state
+            .queries
+            .iter()
+            .filter(|query| {
+                let query = query.as_str();
+                if self.disabled.contains(&query.to_lowercase()) || self.is_low_signal(query) {
+                    return false;
+                }
+                self.state.stats.get(query).is_none_or(|stat| {
+                    !stat_is_barren(stat, self.config.barren_rounds)
+                        && !stat_is_low_quality(stat, self.config.low_quality_rate)
+                        && stat.cooldown == 0
+                })
+            })
+            .cloned()
+            .collect();
+        if eligible.is_empty() {
+            return Vec::new();
+        }
+
+        let mut batch = Vec::new();
+        let mut used = HashSet::new();
+        let mut explore_selected = false;
+        for query in &self.priority {
+            if eligible.contains(query)
+                && self
+                    .state
+                    .stats
+                    .get(query)
+                    .is_none_or(|stat| stat.runs == 0)
+            {
+                batch.push(query.clone());
+                used.insert(query.clone());
+                if batch.len() >= size {
+                    break;
+                }
+            }
+        }
+
+        let mut fresh: Vec<String> = eligible
+            .iter()
+            .filter(|query| {
+                !used.contains(*query)
+                    && self
+                        .state
+                        .stats
+                        .get(*query)
+                        .is_none_or(|stat| stat.recent.is_empty())
+            })
+            .cloned()
+            .collect();
+        self.rotate_untouched(&mut fresh);
+        let explore_limit = ((size as f64) * self.config.explore_ratio)
+            .round_ties_even()
+            .max(0.0) as usize;
+        for query in fresh
+            .iter()
+            .take(explore_limit.min(size.saturating_sub(batch.len())))
+        {
+            if used.insert(query.clone()) {
+                batch.push(query.clone());
+                explore_selected = true;
+            }
+        }
+
+        let mut known: Vec<String> = eligible
+            .iter()
+            .filter(|query| {
+                !used.contains(*query)
+                    && self
+                        .state
+                        .stats
+                        .get(*query)
+                        .is_some_and(|stat| stat.runs > 0)
+            })
+            .cloned()
+            .collect();
+        known.sort_by(|left, right| {
+            let left_quality = self
+                .state
+                .stats
+                .get(left)
+                .map_or(0.0, |stat| stat.quality_score(&self.config.quality));
+            let right_quality = self
+                .state
+                .stats
+                .get(right)
+                .map_or(0.0, |stat| stat.quality_score(&self.config.quality));
+            right_quality
+                .partial_cmp(&left_quality)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let productive: Vec<String> = known
+            .iter()
+            .filter(|query| {
+                self.state.stats.get(*query).is_some_and(|stat| {
+                    (stat.accepted > 0 || stat.valid > 0)
+                        && stat.recent.last().is_none_or(|hits| *hits > 0)
+                })
+            })
+            .cloned()
+            .collect();
+        for query in productive {
+            if batch.len() >= size {
+                break;
+            }
+            if used.insert(query.clone()) {
+                batch.push(query);
+            }
+        }
+        for query in fresh {
+            if batch.len() >= size {
+                break;
+            }
+            if used.insert(query.clone()) {
+                batch.push(query);
+            }
+        }
+        for query in known {
+            if batch.len() >= size {
+                break;
+            }
+            if used.insert(query.clone()) {
+                batch.push(query);
+            }
+        }
+        batch.truncate(size);
+        for query in &batch {
+            self.mark_selected(query, now);
+        }
+        if explore_selected {
+            self.advance_rotation(&batch);
+        }
+        self.state.scheduler_v2.revision = self.state.scheduler_v2.revision.saturating_add(1);
+        self.state.scheduler_v4.context_signature =
+            self.state.scheduler_v2.context_signature.clone();
+        self.state.scheduler_v4.context_epoch = self.state.scheduler_v2.context_epoch;
         batch
     }
 
@@ -2192,7 +2356,7 @@ impl KeywordEngine {
             if new_repos > 0 {
                 stat.last_hit = local_timestamp();
             }
-            if stat_is_barren(stat, barren_rounds) {
+            if !self.config.python_scheduler && stat_is_barren(stat, barren_rounds) {
                 stat.cooldown = stat.cooldown.max(cooldown_rounds);
                 cooling = true;
             }
@@ -2832,6 +2996,14 @@ impl KeywordEngine {
         }
     }
 
+    fn tick_python_cooldowns(&mut self) {
+        for stat in self.state.stats.values_mut() {
+            if stat.cooldown > 0 {
+                stat.cooldown -= 1;
+            }
+        }
+    }
+
     /// Rotate untouched queries from the persisted cursor.
     fn rotate_untouched(&self, queries: &mut [String]) {
         if queries.is_empty() {
@@ -3447,11 +3619,6 @@ impl KeywordEngine {
     }
 
     fn query_quality(&self, query: &str) -> f64 {
-        if let Some(stat) = self.state.stats.get(query)
-            && stat.runs > 0
-        {
-            return stat.quality_score(&self.config.quality);
-        }
         let Some(stat) = self.state.scheduler_v2.queries.get(query) else {
             return self.config.prior_alpha / (self.config.prior_alpha + self.config.prior_beta);
         };
@@ -3591,6 +3758,9 @@ impl KeywordEngine {
     }
 
     fn is_low_signal(&self, query: &str) -> bool {
+        if self.priority.iter().any(|item| item == query) {
+            return false;
+        }
         if self
             .config
             .packs
