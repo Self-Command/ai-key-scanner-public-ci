@@ -34,6 +34,15 @@ jobs:
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
             'f=/root/ai-key-scanner.env.preserve; for k in GITEE_TOKEN GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if grep -q "^${k}=." "$f" 2>/dev/null; then echo "old_${k}=set"; else echo "old_${k}=missing"; fi; done'
 
+      - name: Check tunnel spec shape
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            'cd /opt/ai-key-scanner; for k in GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do line=$(grep "^${k}=" .env | head -1); value=${line#*=}; echo "${k}_value_len=${#value}"; echo "${k}_colon_count=$(printf "%s" "$value" | tr -cd ":" | wc -c)"; done'
+
       - name: Check container visibility and recent logs
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
