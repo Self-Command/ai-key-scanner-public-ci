@@ -25,6 +25,15 @@ jobs:
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /opt/ai-key-scanner; for k in GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if grep -q "^${k}=." .env 2>/dev/null; then echo "${k}=set"; else echo "${k}=missing"; fi; done'
 
+      - name: Check preserved old environment
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            'f=/root/ai-key-scanner.env.preserve; for k in GITEE_TOKEN GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if grep -q "^${k}=." "$f" 2>/dev/null; then echo "old_${k}=set"; else echo "old_${k}=missing"; fi; done'
+
       - name: Check container visibility and recent logs
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -50,4 +59,4 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then grep -a -m1 "tunnel worker timed out" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "secret_container=$(printenv GITEE_WIDGET_TUNNEL_SECRET | wc -c)"; echo "host_spec_len=$(sed -n "s/^GITEE_WIDGET_TUNNEL=//p" ../.env | wc -c)"; echo "host_secret_len=$(sed -n "s/^GITEE_WIDGET_TUNNEL_SECRET=//p" ../.env | wc -c)"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/ba91eb189deeea454875cb898e653211/stdout.log 2>/dev/null || true'"'"''
+            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then grep -a -m1 "tunnel worker timed out" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "secret_container=$(printenv GITEE_WIDGET_TUNNEL_SECRET | wc -c)"; echo "tunnel_shape=$(printenv GITEE_WIDGET_TUNNEL | awk -F: """{print NF" "length($1)" "length($2)" "length($3)}""")"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/ba91eb189deeea454875cb898e653211/stdout.log 2>/dev/null || true'"'"''
