@@ -33,3 +33,12 @@ jobs:
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
             'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'for k in GITEE_WIDGET_TUNNEL GITEE_WIDGET_TUNNEL_SECRET; do if [ -n "$(printenv "$k")" ]; then echo "$k=set"; else echo "$k=missing"; fi; done'"'"'; echo "---logs---"; docker compose logs --tail 220 api'
+
+      - name: Check the active run process and events
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
+            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'ps -eo pid,etime,cmd | grep -E "akc|gitee|scan" | grep -v grep || true; echo "---run files---"; ls -lt /data/runs | head -5; echo "---events---"; tail -30 /data/runs/ba91eb189deeea454875cb898e653211/events.jsonl 2>/dev/null || true'"'"''
