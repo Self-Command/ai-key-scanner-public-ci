@@ -50,4 +50,4 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then grep -a -m1 "tunnel worker timed out" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"'"'"''
+            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then grep -a -m1 "tunnel worker timed out" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/ba91eb189deeea454875cb898e653211/stdout.log 2>/dev/null || true'"'"''
