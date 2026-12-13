@@ -412,8 +412,12 @@ pub struct SearchOptions {
     pub query_id: u32,
     /// Concurrent detail requests per search page.
     pub detail_workers: usize,
-    /// Concurrent keyword-query prefetch workers.
+    /// Concurrent search-page fetches per keyword query.
     pub query_workers: usize,
+    /// Hard timeout for one widget page request.
+    pub page_timeout_s: u64,
+    /// Hard timeout for one repository detail request.
+    pub detail_timeout_s: u64,
     /// Maximum widget detail hydrations per run; 0 uses the target-derived
     /// bounded budget.
     pub detail_budget: usize,
@@ -428,6 +432,8 @@ impl Default for SearchOptions {
             query_id: akc_gitee::DEFAULT_WIDGET_QUERY_ID,
             detail_workers: 8,
             query_workers: 1,
+            page_timeout_s: 10,
+            detail_timeout_s: 8,
             detail_budget: 1_500,
         }
     }
@@ -448,6 +454,8 @@ impl SearchOptions {
             query_id: self.query_id,
             detail_workers: self.detail_workers.max(1),
             query_workers: self.query_workers.clamp(1, 8),
+            page_timeout_s: self.page_timeout_s.max(1),
+            detail_timeout_s: self.detail_timeout_s.max(1),
             detail_budget: self.detail_budget,
         })
     }
@@ -1671,9 +1679,11 @@ impl Discoverer {
                     }
                     let worker_limit = options.detail_workers.max(1).min(candidates.len());
                     let mut detail_futures = Vec::with_capacity(candidates.len());
+                    let detail_timeout_s = options.detail_timeout_s;
                     for (full_name, age_would_drop) in candidates {
                         detail_futures.push(async move {
-                            let result = search.repo_detail(&full_name).await;
+                            let result =
+                                bounded_keyword_detail(search, &full_name, detail_timeout_s).await;
                             (full_name, age_would_drop, result)
                         });
                     }
@@ -3155,8 +3165,9 @@ impl AutoRun<'_> {
             self.detail_budget = self.detail_budget.saturating_sub(candidates.len());
         }
         let search = self.search;
+        let detail_timeout_s = self.options.detail_timeout_s;
         let detail_futures = candidates.into_iter().map(|full_name| async move {
-            let result = search.repo_detail(&full_name).await;
+            let result = bounded_keyword_detail(search, &full_name, detail_timeout_s).await;
             (full_name, result)
         });
         let mut details =
@@ -3517,6 +3528,7 @@ fn keyword_page_stream<'a>(
     let page_size = options.page_size;
     let query_id = options.query_id;
     let workers = options.query_workers.max(1).min(8);
+    let page_timeout_s = options.page_timeout_s.max(1);
     let page_futures = (start_page..=page_limit).map(move |page| {
         let query = query.clone();
         let sort_by_f = sort_by_f.clone();
@@ -3526,11 +3538,49 @@ fn keyword_page_stream<'a>(
                 .size(page_size)
                 .sort_by_f(sort_by_f)
                 .query_id(query_id);
-            let result = search.search_widget(&widget_query).await;
+            let result = bounded_keyword_widget(search, &widget_query, page_timeout_s).await;
             (page, result)
         }
     });
     futures::stream::iter(page_futures).buffer_unordered(workers)
+}
+
+async fn bounded_keyword_widget(
+    search: &dyn RepoSearch,
+    query: &WidgetQuery,
+    timeout_s: u64,
+) -> Result<Vec<WidgetHit>, DiscoverError> {
+    match tokio::time::timeout(
+        Duration::from_secs(timeout_s.max(1)),
+        search.search_widget(query),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(DiscoverError::Gitee(GiteeError::Transport(format!(
+            "widget page timed out after {}s",
+            timeout_s.max(1)
+        )))),
+    }
+}
+
+async fn bounded_keyword_detail(
+    search: &dyn RepoSearch,
+    full_name: &str,
+    timeout_s: u64,
+) -> Result<RepoMeta, DiscoverError> {
+    match tokio::time::timeout(
+        Duration::from_secs(timeout_s.max(1)),
+        search.repo_detail(full_name),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(DiscoverError::Gitee(GiteeError::Transport(format!(
+            "repository detail timed out after {}s",
+            timeout_s.max(1)
+        )))),
+    }
 }
 
 fn keyword_context_signature(

@@ -70,6 +70,11 @@ struct OutOfOrderSearch {
     calls: Arc<Mutex<Vec<String>>>,
 }
 
+struct SlowSearch {
+    slow_detail: bool,
+    slow_widget: bool,
+}
+
 #[async_trait]
 impl RepoSearch for OutOfOrderSearch {
     async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
@@ -86,6 +91,27 @@ impl RepoSearch for OutOfOrderSearch {
     }
 
     async fn repo_detail(&self, full_name: &str) -> Result<akc_gitee::RepoMeta, DiscoverError> {
+        Ok(repo_meta(full_name))
+    }
+}
+
+#[async_trait]
+impl RepoSearch for SlowSearch {
+    async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
+        if self.slow_widget {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        if query.page == 1 {
+            Ok(vec![widget_hit("acme/slow")])
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    async fn repo_detail(&self, full_name: &str) -> Result<akc_gitee::RepoMeta, DiscoverError> {
+        if self.slow_detail {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
         Ok(repo_meta(full_name))
     }
 }
@@ -112,6 +138,56 @@ async fn an_empty_page_that_finishes_first_does_not_discard_a_later_hit() {
     let calls = calls.lock().expect("widget calls");
     assert!(calls.iter().any(|call| call == "alpha#1"), "{calls:?}");
     assert!(calls.iter().any(|call| call == "alpha#2"), "{calls:?}");
+}
+
+#[tokio::test]
+async fn a_slow_detail_request_is_cut_off_and_skipped() {
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.search.pages = 1;
+    config.search.detail_timeout_s = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    let started = std::time::Instant::now();
+    let outcome = Discoverer::new(
+        SlowSearch {
+            slow_detail: true,
+            slow_widget: false,
+        },
+        config,
+    )
+    .run()
+    .await
+    .expect("slow detail run");
+
+    assert!(started.elapsed() < Duration::from_millis(1_800));
+    assert_eq!(outcome.repos.len(), 0);
+    assert!(outcome.stats.detail_errors >= 1);
+}
+
+#[tokio::test]
+async fn a_slow_widget_page_is_cut_off_and_skipped() {
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.search.pages = 1;
+    config.search.page_timeout_s = 1;
+    config.engine.auto_replenish = false;
+    config.engine.max_stalled_rounds = 1;
+    let started = std::time::Instant::now();
+    let outcome = Discoverer::new(
+        SlowSearch {
+            slow_detail: false,
+            slow_widget: true,
+        },
+        config,
+    )
+    .run()
+    .await
+    .expect("slow widget run");
+
+    assert!(started.elapsed() < Duration::from_millis(1_800));
+    assert_eq!(outcome.repos.len(), 0);
+    assert!(outcome.stats.widget_errors >= 1);
 }
 
 #[tokio::test]
