@@ -12,14 +12,12 @@
 
 use std::env;
 use std::fmt;
-use std::io;
+use std::io::{self, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 use native_tls::TlsConnector as NativeTlsConnector;
 use sha2::{Digest, Sha224};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio_native_tls::TlsConnector;
 use url::form_urlencoded;
 
 use crate::widget::WidgetQuery;
@@ -127,73 +125,70 @@ impl WidgetTunnel {
             .append_pair("sort_by_f", &query.sort_by_f)
             .finish();
         let path = format!("{WIDGET_PATH}?{encoded}");
-
-        let tcp = tokio::time::timeout(
-            self.timeout,
-            TcpStream::connect((self.config.server.as_str(), self.config.port)),
-        )
-        .await
-        .map_err(|_| "tunnel connect timed out".to_owned())?
-        .map_err(|error| format!("tunnel connect failed: {error}"))?;
-
-        let outer = NativeTlsConnector::builder()
-            .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true)
-            .build()
-            .map_err(|error| format!("tunnel outer TLS setup failed: {error}"))?;
-        let outer = tokio::time::timeout(
-            self.timeout,
-            TlsConnector::from(outer).connect(&self.config.sni, tcp),
-        )
-        .await
-        .map_err(|_| "tunnel outer TLS handshake timed out".to_owned())?
-        .map_err(|error| format!("tunnel outer TLS handshake failed: {error}"))?;
-        let mut outer = outer;
-        outer
-            .write_all(&handshake_bytes(&self.config.secret, WIDGET_HOST, 443))
+        let config = self.config.clone();
+        let timeout = self.timeout;
+        // native-tls is a blocking API; a direct call would block a Tokio
+        // worker and make timeout cancellation ineffective.
+        tokio::task::spawn_blocking(move || fetch_blocking(&config, &path, timeout))
             .await
-            .map_err(|error| format!("tunnel preamble failed: {error}"))?;
-        outer
-            .flush()
-            .await
-            .map_err(|error| format!("tunnel preamble flush failed: {error}"))?;
-
-        let inner = NativeTlsConnector::new()
-            .map_err(|error| format!("widget TLS setup failed: {error}"))?;
-        let mut tls = tokio::time::timeout(
-            self.timeout,
-            TlsConnector::from(inner).connect(WIDGET_HOST, outer),
-        )
-        .await
-        .map_err(|_| "widget TLS handshake timed out".to_owned())?
-        .map_err(|error| format!("widget TLS handshake failed: {error}"))?;
-
-        let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {WIDGET_HOST}\r\nAccept: application/json\r\n\
-             Referer: https://so.gitee.com/\r\nUser-Agent: Mozilla/5.0\r\n\
-             userid: gitee-key-scan\r\nConnection: close\r\n\r\n"
-        );
-        tls.write_all(request.as_bytes())
-            .await
-            .map_err(|error| format!("tunnel request failed: {error}"))?;
-        tls.flush()
-            .await
-            .map_err(|error| format!("tunnel request flush failed: {error}"))?;
-
-        let mut raw = Vec::new();
-        tokio::time::timeout(self.timeout, tls.read_to_end(&mut raw))
-            .await
-            .map_err(|_| "tunnel response timed out".to_owned())?
-            .map_err(|error| format!("tunnel response read failed: {error}"))?;
-        let (status, body) = parse_response(&raw).map_err(|error| error.to_string())?;
-        if status != 200 {
-            return Err(format!(
-                "widget tunnel returned HTTP {status}: {}",
-                String::from_utf8_lossy(&body[..body.len().min(300)])
-            ));
-        }
-        Ok(body)
+            .map_err(|error| format!("tunnel worker failed: {error}"))?
     }
+}
+
+fn fetch_blocking(config: &TunnelConfig, path: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    let address = (config.server.as_str(), config.port)
+        .to_socket_addrs()
+        .map_err(|error| format!("tunnel DNS failed: {error}"))?
+        .next()
+        .ok_or_else(|| "tunnel DNS returned no address".to_owned())?;
+    let tcp = TcpStream::connect_timeout(&address, timeout)
+        .map_err(|error| format!("tunnel connect failed: {error}"))?;
+    tcp.set_read_timeout(Some(timeout))
+        .map_err(|error| format!("tunnel read timeout setup failed: {error}"))?;
+    tcp.set_write_timeout(Some(timeout))
+        .map_err(|error| format!("tunnel write timeout setup failed: {error}"))?;
+
+    let outer = NativeTlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .build()
+        .map_err(|error| format!("tunnel outer TLS setup failed: {error}"))?;
+    let mut outer = outer
+        .connect(&config.sni, tcp)
+        .map_err(|error| format!("tunnel outer TLS handshake failed: {error}"))?;
+    outer
+        .write_all(&handshake_bytes(&config.secret, WIDGET_HOST, 443))
+        .map_err(|error| format!("tunnel preamble failed: {error}"))?;
+    outer
+        .flush()
+        .map_err(|error| format!("tunnel preamble flush failed: {error}"))?;
+
+    let inner =
+        NativeTlsConnector::new().map_err(|error| format!("widget TLS setup failed: {error}"))?;
+    let mut tls = inner
+        .connect(WIDGET_HOST, outer)
+        .map_err(|error| format!("widget TLS handshake failed: {error}"))?;
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {WIDGET_HOST}\r\nAccept: application/json\r\n\
+         Referer: https://so.gitee.com/\r\nUser-Agent: Mozilla/5.0\r\n\
+         userid: gitee-key-scan\r\nConnection: close\r\n\r\n"
+    );
+    tls.write_all(request.as_bytes())
+        .map_err(|error| format!("tunnel request failed: {error}"))?;
+    tls.flush()
+        .map_err(|error| format!("tunnel request flush failed: {error}"))?;
+
+    let mut raw = Vec::new();
+    tls.read_to_end(&mut raw)
+        .map_err(|error| format!("tunnel response read failed: {error}"))?;
+    let (status, body) = parse_response(&raw).map_err(|error| error.to_string())?;
+    if status != 200 {
+        return Err(format!(
+            "widget tunnel returned HTTP {status}: {}",
+            String::from_utf8_lossy(&body[..body.len().min(300)])
+        ));
+    }
+    Ok(body)
 }
 
 /// The exact trojan CONNECT preamble for `host:port`.

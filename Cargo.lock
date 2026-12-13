@@ -133,7 +133,6 @@ dependencies = [
  "sha2",
  "thiserror",
  "tokio",
- "tokio-native-tls",
  "tracing",
  "url",
 ]
