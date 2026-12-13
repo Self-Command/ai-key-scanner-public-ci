@@ -1092,7 +1092,6 @@ impl KeywordEngine {
         if signature.is_empty() || signature == self.state.scheduler_v2.context_signature {
             return false;
         }
-        let had_context = !self.state.scheduler_v2.context_signature.is_empty();
         self.state.scheduler_v2.context_epoch =
             self.state.scheduler_v2.context_epoch.saturating_add(1);
         self.state.scheduler_v2.context_signature = signature;
@@ -1127,13 +1126,11 @@ impl KeywordEngine {
         self.state.scheduler_v4.selection_window.clear();
         self.state.scheduler_v4.families.clear();
         sync_families(&mut self.state);
-        if had_context {
-            for stat in self.state.stats.values_mut() {
-                stat.recent.clear();
-                stat.cooldown = 0;
-                stat.page_cursor = 1;
-                stat.sweep_count = 0;
-            }
+        for stat in self.state.stats.values_mut() {
+            stat.recent.clear();
+            stat.cooldown = 0;
+            stat.page_cursor = 1;
+            stat.sweep_count = 0;
         }
         self.state.terminal_reason.clear();
         self.state.scheduler_v2.revision = self.state.scheduler_v2.revision.saturating_add(1);

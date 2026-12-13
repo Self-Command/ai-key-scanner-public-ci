@@ -1,9 +1,9 @@
 mod common;
 
 use std::collections::HashSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use akc_discover::{
@@ -12,6 +12,7 @@ use akc_discover::{
     QueryStat, RepoSearch, UserHit,
 };
 use akc_gitee::{GiteeClient, GiteeConfig, WidgetHit, WidgetQuery};
+use async_trait::async_trait;
 use chrono::Utc;
 
 use common::{MockSearch, discovery_config, repo_meta, widget_hit, widget_hit_with_push};
@@ -63,6 +64,54 @@ async fn keyword_query_workers_prefetch_a_batch_without_duplicate_admission() {
     assert_eq!(outcome.repos.len(), 4);
     assert_eq!(outcome.stats.discovered, 4);
     assert_eq!(outcome.stats.terminal_reason, "max_repos_reached");
+}
+
+struct OutOfOrderSearch {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl RepoSearch for OutOfOrderSearch {
+    async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
+        self.calls
+            .lock()
+            .expect("widget calls")
+            .push(format!("{}#{}", query.query, query.page));
+        if query.page == 1 {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Ok(vec![widget_hit("acme/delayed")])
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    async fn repo_detail(&self, full_name: &str) -> Result<akc_gitee::RepoMeta, DiscoverError> {
+        Ok(repo_meta(full_name))
+    }
+}
+
+#[tokio::test]
+async fn an_empty_page_that_finishes_first_does_not_discard_a_later_hit() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut config = discovery_config(&["alpha"]);
+    config.max_repos = 1;
+    config.search.pages = 2;
+    config.search.query_workers = 4;
+    let outcome = Discoverer::new(
+        OutOfOrderSearch {
+            calls: Arc::clone(&calls),
+        },
+        config,
+    )
+    .run()
+    .await
+    .expect("out-of-order pages");
+
+    assert_eq!(outcome.repos.len(), 1);
+    assert_eq!(outcome.repos[0].repo.full_name, "acme/delayed");
+    let calls = calls.lock().expect("widget calls");
+    assert!(calls.iter().any(|call| call == "alpha#1"), "{calls:?}");
+    assert!(calls.iter().any(|call| call == "alpha#2"), "{calls:?}");
 }
 
 #[tokio::test]
@@ -531,7 +580,7 @@ async fn a_500_target_continues_after_215_already_scanned_candidates() {
 }
 
 #[tokio::test]
-async fn keyword_mode_starts_from_the_persisted_page_cursor() {
+async fn a_new_context_starts_at_page_one_even_with_a_legacy_cursor() {
     let mut config = discovery_config(&["alpha"]);
     config.max_repos = 1;
     config.search.pages = 3;
@@ -565,12 +614,8 @@ async fn keyword_mode_starts_from_the_persisted_page_cursor() {
     assert_eq!(outcome.stats.queries_run, 1);
     let calls = widget_calls.lock().expect("widget calls");
     assert!(
-        calls.iter().any(|call| call == "alpha#2"),
-        "the persisted page cursor was ignored: {calls:?}"
-    );
-    assert!(
-        !calls.iter().any(|call| call == "alpha#1"),
-        "a resumed sweep must not restart at page 1: {calls:?}"
+        calls.iter().any(|call| call == "alpha#1"),
+        "a new coverage context must start at page 1: {calls:?}"
     );
 }
 
@@ -755,6 +800,133 @@ async fn shared_keyword_state_is_written_and_reloadable() {
 }
 
 #[tokio::test]
+async fn a_new_run_gets_a_fresh_first_pass_coverage_context() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let snapshot = directory.path().join("out").join("keyword-engine.json");
+    let shared = directory
+        .path()
+        .join("state")
+        .join("keyword-head-engine.json");
+    let mut config = discovery_config(&["alpha", "beta"]);
+    config.state_path = Some(snapshot);
+    config.shared_state_path = Some(shared.clone());
+    config.max_repos = 2;
+    config.engine.batch_size = 2;
+    config.run_id = "run-a".to_owned();
+
+    let first = Discoverer::new(
+        MockSearch::new(
+            |query: &WidgetQuery| Ok(vec![widget_hit(&format!("acme/{}", query.query))]),
+            |name: &str| Ok(repo_meta(name)),
+        ),
+        config.clone(),
+    )
+    .run()
+    .await
+    .expect("first discovery run");
+    assert_eq!(first.repos.len(), 2);
+
+    let first_state = KeywordEngine::load(config.engine.clone(), &shared).expect("first state");
+    assert_eq!(
+        first_state.coverage_pending_queries(),
+        0,
+        "the first run must cover both cold words"
+    );
+    let first_epoch = first_state.scheduler().context_epoch;
+
+    let mut second_config = config;
+    second_config.max_repos = 1;
+    second_config.run_id = "run-b".to_owned();
+    let second_engine =
+        KeywordEngine::load(second_config.engine.clone(), &shared).expect("second state");
+    let second = Discoverer::with_engine(
+        MockSearch::new(
+            |query: &WidgetQuery| Ok(vec![widget_hit(&format!("acme/{}", query.query))]),
+            |name: &str| Ok(repo_meta(name)),
+        ),
+        second_config.clone(),
+        second_engine,
+    )
+    .run()
+    .await
+    .expect("second discovery run");
+    assert_eq!(second.repos.len(), 1);
+
+    let second_state =
+        KeywordEngine::load(second_config.engine.clone(), &shared).expect("second state");
+    assert_eq!(
+        second_state.scheduler().context_epoch,
+        first_epoch + 1,
+        "a new run id must start a new coverage context"
+    );
+    assert_eq!(
+        second_state.coverage_pending_queries(),
+        1,
+        "the second run stopped after one word, so the other word must remain cold"
+    );
+}
+
+#[tokio::test]
+async fn a_new_run_searches_every_cold_word_despite_old_cooldowns() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let shared = directory
+        .path()
+        .join("state")
+        .join("keyword-head-engine.json");
+    let mut config = discovery_config(&["alpha", "beta", "gamma", "delta"]);
+    config.state_path = Some(directory.path().join("out").join("keyword-engine.json"));
+    config.shared_state_path = Some(shared.clone());
+    config.max_repos = 4;
+    config.engine.batch_size = 2;
+
+    let mut old = KeywordEngine::new(config.engine.clone());
+    old.set_context_signature("previous-run-context");
+    for query in ["alpha", "beta", "gamma", "delta"] {
+        for _ in 0..3 {
+            old.record_run(query, 0);
+        }
+        assert!(
+            old.stat(query).is_some_and(|stat| stat.cooldown > 0),
+            "fixture must start with a legacy cooldown for {query}"
+        );
+    }
+    old.save_to(&shared).expect("seed shared state");
+
+    config.run_id = "fresh-run".to_owned();
+    let resumed =
+        KeywordEngine::load(config.engine.clone(), &shared).expect("load seeded shared state");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    let outcome = Discoverer::with_engine(
+        MockSearch::new(
+            move |query: &WidgetQuery| {
+                captured
+                    .lock()
+                    .expect("query capture")
+                    .push(query.query.clone());
+                Ok(vec![widget_hit(&format!("acme/{}", query.query))])
+            },
+            |name: &str| Ok(repo_meta(name)),
+        ),
+        config,
+        resumed,
+    )
+    .run()
+    .await
+    .expect("fresh discovery run");
+
+    assert_eq!(outcome.repos.len(), 4);
+    let mut searched = calls.lock().expect("query capture").clone();
+    searched.sort();
+    searched.dedup();
+    assert_eq!(
+        searched,
+        vec!["alpha", "beta", "delta", "gamma"],
+        "every cold word must be searched before this run can finish"
+    );
+}
+
+#[tokio::test]
 async fn backend_retry_and_wait_metrics_are_reported() {
     let mut mock = MockSearch::new(
         |_query: &WidgetQuery| Ok(vec![widget_hit("acme/a")]),
@@ -905,6 +1077,51 @@ async fn keyword_window_widening_revives_queries_and_accepts_an_older_repo() {
     assert_eq!(outcome.repos[0].repo.full_name, "acme/old");
     assert_eq!(outcome.stats.window_generation, 1);
     assert!(outcome.stats.since_days >= 37, "{:?}", outcome.stats);
+}
+
+#[tokio::test]
+async fn auto_keyword_window_widening_refreshes_the_coverage_context() {
+    let mock = MockSearch::new(
+        |_query: &WidgetQuery| Ok(vec![widget_hit("acme/old")]),
+        |name: &str| {
+            let mut meta = repo_meta(name);
+            meta.created_at = (chrono::Utc::now() - chrono::TimeDelta::days(20))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            Ok(meta)
+        },
+    );
+    let mut config = discovery_config(&["alpha"]);
+    config.mode = DiscoveryMode::Auto;
+    config.gate.since_days = 7;
+    config.max_repos = 1;
+    config.engine.auto_replenish = false;
+    config.engine.barren_rounds = 1;
+    config.engine.max_stalled_rounds = 1;
+    config.engine.window_widening = true;
+    config.engine.widen_step_days = 30;
+    config.engine.max_since_days = 365;
+    config.auto = AutoConfig {
+        channels: vec![DiscoveryChannel::Keyword],
+        supply: akc_discover::SupplyConfig {
+            enabled: false,
+            ..akc_discover::SupplyConfig::default()
+        },
+        ..AutoConfig::default()
+    };
+
+    let outcome = Discoverer::new(mock, config)
+        .run()
+        .await
+        .expect("auto keyword window widening");
+
+    assert_eq!(outcome.repos.len(), 1);
+    assert_eq!(outcome.repos[0].repo.full_name, "acme/old");
+    assert_eq!(outcome.stats.window_generation, 1);
+    assert!(
+        outcome.engine.context_epoch >= 2,
+        "widening must refresh the keyword context: {:?}",
+        outcome.engine
+    );
 }
 
 #[tokio::test]

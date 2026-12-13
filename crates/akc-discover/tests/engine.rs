@@ -661,6 +661,24 @@ fn context_change_resets_evidence_but_keeps_lifetime_stats() {
 }
 
 #[test]
+fn same_context_resume_keeps_the_page_cursor() {
+    let mut engine = KeywordEngine::new(engine_config(&["alpha"]));
+    assert!(engine.set_context_signature("resume-context"));
+    engine.advance_page_cursor("alpha", 2, false, 3);
+    assert_eq!(engine.page_cursor("alpha", 3), 2);
+
+    assert!(
+        !engine.set_context_signature("resume-context"),
+        "an unchanged context is a resume, not a reset"
+    );
+    assert_eq!(
+        engine.page_cursor("alpha", 3),
+        2,
+        "a same-context resume must not restart at page 1"
+    );
+}
+
+#[test]
 fn scan_evidence_outranks_repository_volume() {
     let mut broad = QueryStat {
         runs: 10,

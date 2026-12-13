@@ -47,7 +47,7 @@ mod query;
 mod relevance;
 mod state;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -643,6 +643,12 @@ impl Default for AutoConfig {
 pub struct DiscoveryConfig {
     /// Selected discovery strategy.
     pub mode: DiscoveryMode,
+    /// Stable identity of this run.
+    ///
+    /// Included in the keyword context signature so every new run gets its
+    /// own first-pass word coverage while a restart of the same run resumes
+    /// from the persisted state.
+    pub run_id: String,
     /// Total discovery budget; 0 means unlimited.
     pub max_repos: u32,
     /// Stop once the injected completed-repository count reaches this value;
@@ -683,6 +689,7 @@ impl Default for DiscoveryConfig {
             max_rounds: 0,
             max_run_s: 0,
             mode: DiscoveryMode::Keyword,
+            run_id: String::new(),
             gate: GateConfig::default(),
             scan_mode: "head".to_owned(),
             engine: KeywordEngineConfig::default(),
@@ -1343,8 +1350,8 @@ impl Discoverer {
         };
         engine.set_context_signature(keyword_context_signature(
             &self.config,
-            gate.config(),
             &options,
+            engine.window_generation(),
         ));
 
         let stop_reason = |discovered: u64| -> Option<String> {
@@ -1393,8 +1400,8 @@ impl Discoverer {
             stats.queries_total = u64::try_from(engine.query_count()).unwrap_or(u64::MAX);
             engine.set_context_signature(keyword_context_signature(
                 &self.config,
-                gate.config(),
                 &options,
+                engine.window_generation(),
             ));
             drain_feedback(&mut engine, feedback.as_ref());
             let batch = engine.next_batch();
@@ -1447,38 +1454,6 @@ impl Discoverer {
                 .iter()
                 .map(|query| keyword_page_plan(&engine, query, &options))
                 .collect();
-            let mut prefetched_pages: Vec<Vec<(u32, Result<Vec<WidgetHit>, DiscoverError>)>> =
-                (0..batch.len()).map(|_| Vec::new()).collect();
-            let mut detail_cache: HashMap<String, Result<RepoMeta, DiscoverError>> = HashMap::new();
-            if options.query_workers > 1 {
-                let prefetch_future = prefetch_keyword_batch(
-                    search,
-                    &batch,
-                    &page_plans,
-                    &engine,
-                    &options,
-                    &gate,
-                    &self.pre_admission_skip,
-                    &mut seen,
-                );
-                let prefetch = match discovery_remaining() {
-                    Some(remaining) => {
-                        match tokio::time::timeout(remaining, prefetch_future).await {
-                            Ok(prefetch) => prefetch,
-                            Err(_) => {
-                                for query in &batch {
-                                    engine.record_run(query, 0);
-                                }
-                                break 'discovery "run_deadline_reached".to_owned();
-                            }
-                        }
-                    }
-                    None => prefetch_future.await,
-                };
-                let KeywordPrefetch { pages, details } = prefetch;
-                prefetched_pages = pages;
-                detail_cache = details;
-            }
             for (query_index, query) in batch.into_iter().enumerate() {
                 if discovery_deadline_reached() {
                     break 'discovery "run_deadline_reached".to_owned();
@@ -1495,43 +1470,37 @@ impl Discoverer {
                 let mut query_observed = false;
                 let mut query_search_error = false;
                 let (start_page, page_limit) = page_plans[query_index];
-                let pages: Vec<u32> = (start_page..=page_limit).collect();
                 let mut page_aborted = false;
-                stats.widget_requests += u64::try_from(pages.len()).unwrap_or(u64::MAX);
-                stats.requests += u64::try_from(pages.len()).unwrap_or(u64::MAX);
-                let page_results = if options.query_workers > 1 {
-                    std::mem::take(&mut prefetched_pages[query_index])
-                } else {
-                    let mut results = Vec::with_capacity(pages.len());
-                    for page in pages {
-                        let widget_query = WidgetQuery::new(query.as_str())
-                            .page(page)
-                            .size(options.page_size)
-                            .sort_by_f(options.sort_by_f.clone())
-                            .query_id(options.query_id);
-                        let result = match discovery_remaining() {
-                            Some(remaining) => {
-                                match tokio::time::timeout(
-                                    remaining,
-                                    search.search_widget(&widget_query),
-                                )
-                                .await
-                                {
-                                    Ok(result) => result,
-                                    Err(_) => {
-                                        engine.record_run(&query, query_new);
-                                        break 'discovery "run_deadline_reached".to_owned();
-                                    }
+                let page_count = u64::from(page_limit.saturating_sub(start_page) + 1);
+                stats.widget_requests += page_count;
+                stats.requests += page_count;
+                let mut page_results =
+                    keyword_page_stream(search, query.clone(), start_page, page_limit, &options);
+                let mut last_page_with_hits = 0_u32;
+                'pages: loop {
+                    if discovery_deadline_reached() {
+                        engine.record_run(&query, query_new);
+                        break 'discovery "run_deadline_reached".to_owned();
+                    }
+                    if let Some(reason) = stop_reason(stats.discovered) {
+                        engine.record_run(&query, query_new);
+                        break 'discovery reason;
+                    }
+                    let next = match discovery_remaining() {
+                        Some(remaining) => {
+                            match tokio::time::timeout(remaining, page_results.next()).await {
+                                Ok(next) => next,
+                                Err(_) => {
+                                    engine.record_run(&query, query_new);
+                                    break 'discovery "run_deadline_reached".to_owned();
                                 }
                             }
-                            None => search.search_widget(&widget_query).await,
-                        };
-                        results.push((page, result));
-                    }
-                    results
-                };
-                let mut last_page_with_hits = 0_u32;
-                'pages: for (page, result) in page_results {
+                        }
+                        None => page_results.next().await,
+                    };
+                    let Some((page, result)) = next else {
+                        break;
+                    };
                     if discovery_deadline_reached() {
                         engine.record_run(&query, query_new);
                         break 'discovery "run_deadline_reached".to_owned();
@@ -1564,9 +1533,9 @@ impl Discoverer {
                         break 'discovery "run_deadline_reached".to_owned();
                     }
                     if hits.is_empty() {
-                        break;
+                        continue;
                     }
-                    last_page_with_hits = page;
+                    last_page_with_hits = last_page_with_hits.max(page);
                     stats.hits += hits.len() as u64;
                     if let Some(max_id) = hits
                         .iter()
@@ -1703,12 +1672,8 @@ impl Discoverer {
                     let worker_limit = options.detail_workers.max(1).min(candidates.len());
                     let mut detail_futures = Vec::with_capacity(candidates.len());
                     for (full_name, age_would_drop) in candidates {
-                        let cached = detail_cache.remove(&full_name.to_lowercase());
                         detail_futures.push(async move {
-                            let result = match cached {
-                                Some(result) => result,
-                                None => search.repo_detail(&full_name).await,
-                            };
+                            let result = search.repo_detail(&full_name).await;
                             (full_name, age_would_drop, result)
                         });
                     }
@@ -2235,8 +2200,8 @@ impl Discoverer {
         run.stats.max_forks = run.gate.config().max_forks;
         run.engine.set_context_signature(keyword_context_signature(
             &config,
-            run.gate.config(),
             &run.options,
+            run.engine.window_generation(),
         ));
         for channel in &config.auto.channels {
             run.stats
@@ -2477,6 +2442,16 @@ impl AutoRun<'_> {
             return Some("max_repos_reached".to_owned());
         }
         None
+    }
+
+    fn discovery_deadline_reached(&self) -> bool {
+        self.config.max_run_s > 0 && self.started_at.elapsed().as_secs() >= self.config.max_run_s
+    }
+
+    fn discovery_remaining(&self) -> Option<Duration> {
+        (self.config.max_run_s > 0).then(|| {
+            Duration::from_secs(self.config.max_run_s).saturating_sub(self.started_at.elapsed())
+        })
     }
 
     fn admitted_count(&self) -> u64 {
@@ -2890,6 +2865,9 @@ impl AutoRun<'_> {
         let mut query_budget = max_queries.unwrap_or(usize::MAX);
         let mut stalled = 0_u32;
         while query_budget > 0 {
+            if self.discovery_deadline_reached() {
+                return Ok("run_deadline_reached".to_owned());
+            }
             if let Some(reason) = self.stop_reason() {
                 return Ok(reason);
             }
@@ -2916,6 +2894,7 @@ impl AutoRun<'_> {
                 ) {
                     self.stats.window_generation = self.engine.window_generation();
                     self.stats.since_days = self.gate.config().since_days;
+                    self.refresh_keyword_context();
                     stalled = 0;
                     continue;
                 }
@@ -2944,22 +2923,39 @@ impl AutoRun<'_> {
                     .max(1);
                 let start_page = self.engine.page_cursor(&query, pages);
                 let end_page = pages;
+                let page_count = u64::from(end_page.saturating_sub(start_page) + 1);
+                self.stats.widget_requests += page_count;
+                self.stats.requests += page_count;
                 let mut last_page_with_hits = 0_u32;
                 let mut query_new = 0_u64;
                 let mut query_observed = false;
                 let mut query_error = false;
-                for page in start_page..=end_page {
-                    let activity = self.process_keyword_page(observer, &query, page).await?;
+                let search = self.search;
+                let mut page_results =
+                    keyword_page_stream(search, query.clone(), start_page, end_page, &self.options);
+                while let Some((page, result)) = self.next_keyword_page(&mut page_results).await? {
+                    if self.discovery_deadline_reached() {
+                        return Ok("run_deadline_reached".to_owned());
+                    }
+                    if self.stop_reason().is_some() {
+                        break;
+                    }
+                    let activity = self
+                        .process_keyword_hits(observer, &query, page, result)
+                        .await?;
                     query_new += activity.accepted;
                     batch_accepted += activity.accepted;
                     query_observed |= activity.observed;
                     query_error |= !activity.observed;
                     if activity.hits > 0 {
-                        last_page_with_hits = page;
+                        last_page_with_hits = last_page_with_hits.max(page);
                     }
                     if activity.stop || self.stop_reason().is_some() {
                         break;
                     }
+                }
+                if self.discovery_deadline_reached() {
+                    return Ok("run_deadline_reached".to_owned());
                 }
                 if query_observed {
                     self.engine.advance_page_cursor(
@@ -3007,6 +3003,7 @@ impl AutoRun<'_> {
             ) {
                 self.stats.window_generation = self.engine.window_generation();
                 self.stats.since_days = self.gate.config().since_days;
+                self.refresh_keyword_context();
                 stalled = 0;
                 self.engine.reset_stalled();
                 continue;
@@ -3021,23 +3018,30 @@ impl AutoRun<'_> {
         Ok("keyword_query_budget_exhausted".to_owned())
     }
 
-    async fn process_keyword_page<F>(
+    async fn next_keyword_page(
+        &self,
+        pages: &mut (impl futures::Stream<Item = (u32, Result<Vec<WidgetHit>, DiscoverError>)> + Unpin),
+    ) -> Result<Option<(u32, Result<Vec<WidgetHit>, DiscoverError>)>, DiscoverError> {
+        match self.discovery_remaining() {
+            Some(remaining) => Ok(tokio::time::timeout(remaining, pages.next())
+                .await
+                .ok()
+                .flatten()),
+            None => Ok(pages.next().await),
+        }
+    }
+
+    async fn process_keyword_hits<F>(
         &mut self,
         observer: &mut F,
         query: &str,
         page: u32,
+        result: Result<Vec<WidgetHit>, DiscoverError>,
     ) -> Result<PageActivity, DiscoverError>
     where
         F: FnMut(DiscoveryEvent) -> bool,
     {
-        let widget_query = WidgetQuery::new(query)
-            .page(page)
-            .size(self.options.page_size)
-            .sort_by_f(self.options.sort_by_f.clone())
-            .query_id(self.options.query_id);
-        self.stats.widget_requests += 1;
-        self.stats.requests += 1;
-        let hits = match self.search.search_widget(&widget_query).await {
+        let hits = match result {
             Ok(hits) => hits,
             Err(error) => {
                 self.stats.widget_errors += 1;
@@ -3213,6 +3217,9 @@ impl AutoRun<'_> {
             self.gate.raise_owner_cap(value);
             self.supply_level = self.supply_level.saturating_add(1);
             self.stats.owner_cap = value;
+            self.engine.revive_window_queries();
+            self.stats.window_generation = self.engine.window_generation();
+            self.refresh_keyword_context();
             self.replay_deferred(observer, true, false).await?;
             self.emit_progress(observer, "supply_relaxed", "owner_cap", "", 0);
             return Ok(true);
@@ -3232,6 +3239,9 @@ impl AutoRun<'_> {
             self.supply_level = self.supply_level.saturating_add(1);
             self.stats.max_stars = value;
             self.stats.max_forks = value;
+            self.engine.revive_window_queries();
+            self.stats.window_generation = self.engine.window_generation();
+            self.refresh_keyword_context();
             self.replay_deferred(observer, false, true).await?;
             self.emit_progress(observer, "supply_relaxed", "popularity", "", 0);
             return Ok(true);
@@ -3245,10 +3255,17 @@ impl AutoRun<'_> {
             self.supply_level = self.supply_level.saturating_add(1);
             self.stats.window_generation = self.engine.window_generation();
             self.stats.since_days = target;
+            self.refresh_keyword_context();
             self.emit_progress(observer, "supply_relaxed", "window", "", 0);
             return Ok(true);
         }
         Ok(false)
+    }
+
+    fn refresh_keyword_context(&mut self) {
+        let signature =
+            keyword_context_signature(self.config, &self.options, self.engine.window_generation());
+        self.engine.set_context_signature(signature);
     }
 
     async fn replay_deferred<F>(
@@ -3475,12 +3492,6 @@ fn widen_engine_window(
     true
 }
 
-#[derive(Default)]
-struct KeywordPrefetch {
-    pages: Vec<Vec<(u32, Result<Vec<WidgetHit>, DiscoverError>)>>,
-    details: HashMap<String, Result<RepoMeta, DiscoverError>>,
-}
-
 fn keyword_page_plan(engine: &KeywordEngine, query: &str, options: &SearchOptions) -> (u32, u32) {
     let page_budget = if engine.config().coverage_mode == CoverageMode::CoverageFirst
         && engine.is_cold_query(query)
@@ -3495,157 +3506,45 @@ fn keyword_page_plan(engine: &KeywordEngine, query: &str, options: &SearchOption
     (engine.page_cursor(query, page_limit), page_limit)
 }
 
-async fn prefetch_keyword_batch(
-    search: &dyn RepoSearch,
-    batch: &[String],
-    plans: &[(u32, u32)],
-    engine: &KeywordEngine,
+fn keyword_page_stream<'a>(
+    search: &'a dyn RepoSearch,
+    query: String,
+    start_page: u32,
+    page_limit: u32,
     options: &SearchOptions,
-    gate: &RepoGate,
-    pre_admission_skip: &HashSet<String>,
-    seen: &mut HashSet<String>,
-) -> KeywordPrefetch {
-    let mut page_specs = Vec::new();
-    for (query_index, (_start_page, page_limit)) in plans.iter().enumerate() {
-        for page in plans[query_index].0..=*page_limit {
-            page_specs.push((query_index, page));
-        }
-    }
-
-    let page_futures = page_specs.iter().copied().map(|(query_index, page)| {
-        let query = batch[query_index].clone();
-        let sort_by_f = options.sort_by_f.clone();
+) -> impl futures::Stream<Item = (u32, Result<Vec<WidgetHit>, DiscoverError>)> + 'a {
+    let sort_by_f = options.sort_by_f.clone();
+    let page_size = options.page_size;
+    let query_id = options.query_id;
+    let workers = options.query_workers.max(1).min(8);
+    let page_futures = (start_page..=page_limit).map(move |page| {
+        let query = query.clone();
+        let sort_by_f = sort_by_f.clone();
         async move {
             let widget_query = WidgetQuery::new(query.as_str())
                 .page(page)
-                .size(options.page_size)
+                .size(page_size)
                 .sort_by_f(sort_by_f)
-                .query_id(options.query_id);
+                .query_id(query_id);
             let result = search.search_widget(&widget_query).await;
-            (query_index, page, result)
+            (page, result)
         }
     });
-    let fetched = futures::stream::iter(page_futures)
-        .buffered(options.query_workers.max(1).saturating_mul(2).min(8))
-        .collect::<Vec<_>>()
-        .await;
-
-    let mut pages: Vec<Vec<(u32, Result<Vec<WidgetHit>, DiscoverError>)>> =
-        (0..batch.len()).map(|_| Vec::new()).collect();
-    for (query_index, page, result) in fetched {
-        pages[query_index].push((page, result));
-    }
-
-    let cutoff = gate.cutoff();
-    let prefilter_margin = TimeDelta::seconds(
-        i64::try_from(engine.config().prefilter_safety_margin_secs).unwrap_or(i64::MAX),
-    );
-    let observed_max_id = pages
-        .iter()
-        .flat_map(|items| items.iter())
-        .filter_map(|(_page, result)| result.as_ref().ok())
-        .flat_map(|hits| hits.iter())
-        .filter(|hit| {
-            !hit.full_name.is_empty()
-                && widget_gate_reason(hit, gate.config()).is_none()
-                && !pre_admission_skip.contains(&hit.full_name.to_lowercase())
-        })
-        .filter_map(|hit| hit.repo_id)
-        .max();
-    let candidate_id_floor = keyword_repo_id_floor(observed_max_id, gate.config().since_days);
-    let mut claimed: HashSet<String> = HashSet::new();
-    let mut candidates: Vec<(String, bool)> = Vec::new();
-    for (query_index, _) in batch.iter().enumerate() {
-        for (_page, result) in &pages[query_index] {
-            let Ok(hits) = result else {
-                continue;
-            };
-            let mut page_seen: HashSet<String> = HashSet::new();
-            let mut page_candidates: Vec<(String, bool)> = Vec::new();
-            for hit in hits {
-                if hit.full_name.is_empty() {
-                    continue;
-                }
-                let age_would_drop = hit_age_is_older(hit, cutoff, prefilter_margin);
-                let hit_key = hit.full_name.to_lowercase();
-                if seen.contains(&hit_key)
-                    || !page_seen.insert(hit_key.clone())
-                    || !claimed.insert(hit_key.clone())
-                {
-                    continue;
-                }
-                if hit
-                    .repo_id
-                    .is_none_or(|repo_id| repo_id < candidate_id_floor)
-                {
-                    claimed.remove(&hit.full_name.to_lowercase());
-                    continue;
-                }
-                if widget_gate_reason(hit, gate.config()).is_some() {
-                    claimed.remove(&hit.full_name.to_lowercase());
-                    continue;
-                }
-                if pre_admission_skip.contains(&hit.full_name.to_lowercase()) {
-                    seen.insert(hit_key);
-                    claimed.remove(&hit.full_name.to_lowercase());
-                    continue;
-                }
-                if age_would_drop
-                    && engine.config().prefilter_mode == KeywordPrefilterMode::StrictAge
-                {
-                    claimed.remove(&hit.full_name.to_lowercase());
-                    continue;
-                }
-                page_candidates.push((hit.full_name.clone(), age_would_drop));
-            }
-            page_candidates.truncate(80);
-            candidates.extend(page_candidates);
-        }
-    }
-
-    // Keep prefetch speculative and bounded. Waiting for every candidate in a
-    // batch turns the first admission into a full detail barrier, which is
-    // worse than serial discovery on the slow Gitee detail path.
-    let speculative = options
-        .detail_workers
-        .max(1)
-        .saturating_mul(options.query_workers.max(1));
-    let max_candidates = if options.detail_budget == 0 {
-        speculative
-    } else {
-        speculative.min(options.detail_budget)
-    };
-    candidates.truncate(max_candidates);
-    let detail_futures = candidates.into_iter().map(|(full_name, age_would_drop)| {
-        let key = full_name.to_lowercase();
-        async move {
-            let result = search.repo_detail(&full_name).await;
-            (key, age_would_drop, result)
-        }
-    });
-    let mut details =
-        futures::stream::iter(detail_futures).buffer_unordered(options.detail_workers.max(1));
-    let mut detail_cache = HashMap::new();
-    while let Some((key, _age_would_drop, result)) = details.next().await {
-        detail_cache.insert(key, result);
-    }
-
-    KeywordPrefetch {
-        pages,
-        details: detail_cache,
-    }
+    futures::stream::iter(page_futures).buffer_unordered(workers)
 }
 
 fn keyword_context_signature(
     config: &DiscoveryConfig,
-    gate: &GateConfig,
     options: &SearchOptions,
+    window_generation: u32,
 ) -> String {
     let payload = format!(
-        "gitee|scan={}|mode={:?}|gate={:?}|relevance={:?}|prefilter={:?}|search=pages:{};size:{};sort:{};query_id:{}|manual_exempt={}",
+        "gitee|run={}|window={}|scan={}|mode={:?}|gate={:?}|relevance={:?}|prefilter={:?}|search=pages:{};size:{};sort:{};query_id:{}|manual_exempt={}",
+        config.run_id,
+        window_generation,
         config.scan_mode,
         config.mode,
-        gate,
+        config.gate,
         config.relevance,
         config.code_prefilter,
         options.pages,

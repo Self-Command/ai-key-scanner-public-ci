@@ -1133,6 +1133,7 @@ where
         engine_config.clone(),
         shared_state_path.as_deref(),
         &run_snapshot_path,
+        config.params.resume,
     );
     let run_feedback_path = config.out_dir.join("keyword-feedback.jsonl");
     let _ = apply_feedback_file(&mut engine, &run_feedback_path.display().to_string());
@@ -1216,8 +1217,14 @@ where
         metadata_fallback: config.params.gitlab_code_prefilter_metadata_fallback,
         max_candidates: config.params.gitlab_code_prefilter_max_candidates,
     };
+    let run_id = if config.params.run_id.trim().is_empty() {
+        config.out_dir.display().to_string()
+    } else {
+        config.params.run_id.clone()
+    };
     let discovery_config = DiscoveryConfig {
         mode,
+        run_id,
         max_repos: budget,
         target_success: config.params.target_success,
         max_rounds: 0,
@@ -1243,7 +1250,10 @@ where
         code_prefilter,
         search: SearchOptions {
             detail_budget: engine_config.detail_budget,
-            query_workers: 1,
+            // Python's keyword loop fetches up to four search pages
+            // concurrently (`min(4, detail_workers)`).  This is per query, so
+            // one slow page cannot block the rest of the batch.
+            query_workers: 4,
             ..SearchOptions::default()
         },
         state_path: Some(run_snapshot_path),
@@ -1315,7 +1325,23 @@ fn load_keyword_engine(
     config: KeywordEngineConfig,
     shared_state_path: Option<&Path>,
     run_snapshot: &Path,
+    resume: bool,
 ) -> KeywordEngine {
+    // A resumed run owns its local snapshot; a new run must start from the
+    // shared latest state. Reversing this unconditionally lets a stale
+    // run-local terminal state mask newer cross-run feedback.
+    if resume && run_snapshot.exists() {
+        match KeywordEngine::load(config.clone(), run_snapshot) {
+            Ok(engine) => return engine,
+            Err(error) => {
+                tracing::warn!(
+                    path = %run_snapshot.display(),
+                    error = %error,
+                    "run-local keyword engine snapshot could not be loaded"
+                );
+            }
+        }
+    }
     if let Some(path) = shared_state_path.filter(|path| path.exists()) {
         match KeywordEngine::load(config.clone(), path) {
             Ok(engine) => return engine,
@@ -1333,7 +1359,7 @@ fn load_keyword_engine(
             }
         }
     }
-    if run_snapshot.exists() {
+    if !resume && run_snapshot.exists() {
         match KeywordEngine::load(config.clone(), run_snapshot) {
             Ok(engine) => return engine,
             Err(error) => {
@@ -1907,8 +1933,12 @@ fn apply_pending_feedback(
     let shared_state_path = (!config.params.keyword_stats_path.trim().is_empty())
         .then(|| PathBuf::from(config.params.keyword_stats_path.trim()));
     let snapshot_path = config.out_dir.join(KEYWORD_ENGINE_FILE);
-    let mut engine =
-        load_keyword_engine(engine_config, shared_state_path.as_deref(), &snapshot_path);
+    let mut engine = load_keyword_engine(
+        engine_config,
+        shared_state_path.as_deref(),
+        &snapshot_path,
+        true,
+    );
     let file_applied = apply_feedback_file(&mut engine, &config.params.keyword_feedback_path);
     let run_feedback = config.out_dir.join("keyword-feedback.jsonl");
     let run_file_applied = apply_feedback_file(&mut engine, &run_feedback.display().to_string());
@@ -4681,7 +4711,7 @@ mod tests {
         engine.set_terminal("run-local-snapshot");
         engine.save_to(&snapshot).expect("save run snapshot");
 
-        let loaded = load_keyword_engine(config, Some(&shared), &snapshot);
+        let loaded = load_keyword_engine(config, Some(&shared), &snapshot, false);
         assert_eq!(loaded.stat("openai").expect("shared query stat").hits, 2);
         assert_eq!(
             loaded.terminal_reason(),
@@ -4701,7 +4731,7 @@ mod tests {
         engine.record_run("openai", 1);
         engine.save_to(&snapshot).expect("save run snapshot");
 
-        let loaded = load_keyword_engine(config, Some(&shared), &snapshot);
+        let loaded = load_keyword_engine(config, Some(&shared), &snapshot, false);
         assert_eq!(loaded.stat("openai").expect("snapshot stat").hits, 1);
         assert!(
             std::fs::read_dir(directory.path())
