@@ -1254,6 +1254,10 @@ where
             // concurrently (`min(4, detail_workers)`).  This is per query, so
             // one slow page cannot block the rest of the batch.
             query_workers: 2,
+            // The keyword cold pass is bounded by the first widget page: the
+            // second page is mostly older/duplicate relevance results and
+            // doubles discovery latency for little new supply.
+            pages: if mode == DiscoveryMode::Keyword { 1 } else { 2 },
             ..SearchOptions::default()
         },
         state_path: Some(run_snapshot_path),

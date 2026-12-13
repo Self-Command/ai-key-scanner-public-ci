@@ -869,6 +869,12 @@ pub struct DiscoveryProgress {
     pub gated: u64,
     /// Failed requests.
     pub errors: u64,
+    /// Widget-page failures.
+    pub widget_errors: u64,
+    /// Repository-detail failures.
+    pub detail_errors: u64,
+    /// Cheap-prefilter counters keyed by reason.
+    pub prefiltered: BTreeMap<String, u64>,
     /// Wall-clock seconds since discovery started.
     pub elapsed_s: f64,
     /// Effective created-at window.
@@ -3408,6 +3414,9 @@ fn discovery_progress(
         discovered: admitted,
         gated: stats.gated,
         errors: stats.errors,
+        widget_errors: stats.widget_errors,
+        detail_errors: stats.detail_errors,
+        prefiltered: stats.prefiltered.clone(),
         elapsed_s: started_at.elapsed().as_secs_f64(),
         since_days: stats.since_days,
         relax_level: stats.relax_level,
