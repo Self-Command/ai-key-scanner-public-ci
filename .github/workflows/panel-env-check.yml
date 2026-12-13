@@ -50,7 +50,7 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *akc*|*gitee*|*scan*) echo "$p $c";; esac; fi; done; echo "---run files---"; ls -la /data/runs/03132464ee2c700c38ce3d0ef1e56219; echo "---stdout---"; tail -100 /data/runs/03132464ee2c700c38ce3d0ef1e56219/stdout.log 2>/dev/null || true; echo "---events---"; tail -30 /data/runs/03132464ee2c700c38ce3d0ef1e56219/events.jsonl 2>/dev/null || true'"'"''
+            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *akc*|*gitee*|*scan*) echo "$p $c";; esac; fi; done; echo "---run files---"; ls -la /data/runs/03132464ee2c700c38ce3d0ef1e56219; echo "---stdout-head---"; head -40 /data/runs/03132464ee2c700c38ce3d0ef1e56219/stdout.log 2>/dev/null || true; echo "---events---"; tail -30 /data/runs/03132464ee2c700c38ce3d0ef1e56219/events.jsonl 2>/dev/null || true'"'"''
 
       - name: Check scanner binary and token visibility
         env:
