@@ -129,9 +129,12 @@ impl WidgetTunnel {
         let timeout = self.timeout;
         // native-tls is a blocking API; a direct call would block a Tokio
         // worker and make timeout cancellation ineffective.
-        tokio::task::spawn_blocking(move || fetch_blocking(&config, &path, timeout))
-            .await
-            .map_err(|error| format!("tunnel worker failed: {error}"))?
+        let task = tokio::task::spawn_blocking(move || fetch_blocking(&config, &path, timeout));
+        match tokio::time::timeout(timeout + Duration::from_secs(2), task).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => Err(format!("tunnel worker failed: {error}")),
+            Err(_) => Err("tunnel worker timed out".to_owned()),
+        }
     }
 }
 
