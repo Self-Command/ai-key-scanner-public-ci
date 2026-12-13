@@ -20,6 +20,7 @@ use akc_core::config;
 use crate::api::{self, RepoMeta, RepoSearch, TreeEntry, TreeListing};
 use crate::error::GiteeError;
 use crate::ratelimit::{GiteeMetrics, Metrics, RateLimiter};
+use crate::tunnel::WidgetTunnel;
 use crate::widget::{WidgetHit, WidgetQuery, WidgetResponse};
 
 /// Official Gitee API root used by 0.3.0.
@@ -235,6 +236,7 @@ pub struct GiteeClient {
     widget_transport: WidgetTransport,
     widget_curl_bin: PathBuf,
     widget_impersonate_bin: PathBuf,
+    widget_tunnel: Option<WidgetTunnel>,
     widget_api_fallback: Arc<AtomicBool>,
 }
 
@@ -316,6 +318,13 @@ impl GiteeClient {
             widget_transport: config.widget_transport,
             widget_curl_bin: config.widget_curl_bin,
             widget_impersonate_bin: config.widget_impersonate_bin,
+            widget_tunnel: match WidgetTunnel::from_env(config.timeout) {
+                Ok(tunnel) => tunnel,
+                Err(error) => {
+                    tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
+                    None
+                }
+            },
             widget_api_fallback: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -369,6 +378,18 @@ impl GiteeClient {
         let (from, size) = query.resolve()?;
         if self.widget_api_fallback.load(Ordering::Relaxed) {
             return self.search_widget_via_api(query).await;
+        }
+        if let Some(tunnel) = &self.widget_tunnel {
+            match tunnel.fetch(query).await {
+                Ok(body) => {
+                    let value: Value = serde_json::from_slice(&body)
+                        .map_err(|error| GiteeError::Parse(format!("widget tunnel: {error}")))?;
+                    return parse_widget_value(value);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "widget tunnel failed; falling back to direct transport");
+                }
+            }
         }
         let result = if self.widget_transport == WidgetTransport::Curl {
             self.search_widget_curl(query, from, size).await

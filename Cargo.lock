@@ -125,12 +125,16 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "native-tls",
  "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
+ "tokio-native-tls",
+ "tracing",
  "url",
 ]
 

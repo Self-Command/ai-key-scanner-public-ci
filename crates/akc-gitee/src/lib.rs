@@ -48,6 +48,7 @@ mod client;
 mod error;
 mod json;
 mod ratelimit;
+mod tunnel;
 mod widget;
 
 pub use api::{
