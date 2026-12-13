@@ -260,8 +260,11 @@ fn discovery_out_dir(value: &str) -> String {
 fn production_search() -> Result<SearchBackend, PipelineError> {
     let mut config = GiteeConfig::default()
         .with_widget_transport(WidgetTransport::Curl)
-        .with_timeout(std::time::Duration::from_secs(12));
-    config.max_attempts = 2;
+        .with_timeout(std::time::Duration::from_secs(15));
+    // Keyword discovery has a per-request hard timeout at the scheduler
+    // boundary. Repeating a slow request here multiplies tail latency instead
+    // of improving the run.
+    config.max_attempts = 1;
     if let Ok(value) = std::env::var("AKC_GITEE_QPS")
         && let Ok(qps) = value.trim().parse::<f64>()
         && qps.is_finite()

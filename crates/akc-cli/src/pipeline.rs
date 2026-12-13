@@ -1253,7 +1253,7 @@ where
             // Python's keyword loop fetches up to four search pages
             // concurrently (`min(4, detail_workers)`).  This is per query, so
             // one slow page cannot block the rest of the batch.
-            query_workers: 4,
+            query_workers: 2,
             ..SearchOptions::default()
         },
         state_path: Some(run_snapshot_path),

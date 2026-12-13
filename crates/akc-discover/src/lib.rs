@@ -432,8 +432,8 @@ impl Default for SearchOptions {
             query_id: akc_gitee::DEFAULT_WIDGET_QUERY_ID,
             detail_workers: 8,
             query_workers: 1,
-            page_timeout_s: 10,
-            detail_timeout_s: 8,
+            page_timeout_s: 12,
+            detail_timeout_s: 15,
             detail_budget: 1_500,
         }
     }
