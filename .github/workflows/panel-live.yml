@@ -44,7 +44,30 @@ jobs:
           ps -o pid,ppid,user,args -p 1002 || true
           readlink /proc/1002/exe 2>/dev/null || true
           tr '\0' '\n' < /proc/1002/environ 2>/dev/null | cut -d= -f1 | sort | head -30 || true
+          echo "--- egress broker config shape ---"
+          python3 - <<'PY' || true
+          import json
+          path = "/etc/opencode2api/egress-broker.json"
+          def walk(value, prefix=""):
+              if isinstance(value, dict):
+                  for key, child in value.items():
+                      name = f"{prefix}.{key}" if prefix else key
+                      if any(part in key.lower() for part in ("secret", "token", "password", "key")):
+                          print(f"{name}=<redacted>")
+                      else:
+                          walk(child, name)
+              elif isinstance(value, list):
+                  print(f"{prefix}=list[{len(value)}]")
+                  if value:
+                      walk(value[0], f"{prefix}[0]")
+              else:
+                  print(f"{prefix}={value!r}")
+          with open(path) as handle:
+              walk(json.load(handle))
+          PY
           echo "--- host proxy probe ---"
+          curl -v --max-time 5 http://127.0.0.1:18080/ 2>&1 | tail -12 || true
+          curl -vk --max-time 5 https://127.0.0.1:18080/ 2>&1 | tail -12 || true
           for proxy in http://127.0.0.1:18080 http://127.0.0.1:18081; do
             proxy_code=0
             proxy_meta="$(curl -sS -x "$proxy" --max-time 8 -o /dev/null \
