@@ -201,6 +201,15 @@ jobs:
                 -w '%{http_code} %{time_total}' "$target")" || probe_code=$?
               echo "egress_probe=$target exit=$probe_code result=$probe_meta"
             done
+            echo "--- gitee family/ip probes ---"
+            for host in gitee.com www.gitee.com so.gitee.com api.gitee.com; do
+              for family in 4 6; do
+                fam_code=0
+                fam_meta="$(curl -sS -$family -L --max-time 5 -o /dev/null \
+                  -w '%{http_code} %{time_total}' "https://$host/" )" || fam_code=$?
+                echo "gitee_probe=$host family=$family exit=$fam_code result=$fam_meta"
+              done
+            done
             echo "--- public relay probes ---"
             for target in \
               'https://r.jina.ai/http://gitee.com' \
