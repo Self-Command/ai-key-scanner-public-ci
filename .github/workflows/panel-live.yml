@@ -34,6 +34,22 @@ jobs:
           set -a
           . ./.env
           set +a
+          echo "--- host env names ---"
+          awk -F= '/^(GITEE_WIDGET_TUNNEL|GITEE_WIDGET_TUNNEL_SECRET|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=/{print $1"=len("length($2)")"}' .env || true
+          echo "--- host tunnel probe ---"
+          host_spec="${GITEE_WIDGET_TUNNEL:-}"
+          host_addr="${host_spec%%:*}"
+          host_rest="${host_spec#*:}"
+          host_port="${host_rest%%:*}"
+          if [ -n "$host_addr" ] && [ -n "$host_port" ]; then
+            host_code=0
+            curl -k -sS --connect-timeout 5 --max-time 7 -o /dev/null \
+              "https://$host_addr:$host_port/" 2>/tmp/host-tunnel.err || host_code=$?
+            echo "host_tunnel_curl_exit=$host_code"
+            sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' /tmp/host-tunnel.err | head -2 || true
+          else
+            echo "host_tunnel_config=missing"
+          fi
           BASE="http://127.0.0.1:18000"
           JAR="$(mktemp)"
           trap 'rm -f "$JAR"' EXIT
@@ -104,6 +120,12 @@ jobs:
               'https://api.gitee.com/api/v5/search/repositories?q=openai&per_page=1')" || api_code=$?
             echo "api_curl_exit=$api_code api_result=$api_meta"
             head -c 240 /tmp/gitee-api.json 2>/dev/null || true
+            for target in https://www.baidu.com https://gitee.com https://github.com; do
+              probe_code=0
+              probe_meta="$(curl -sS -L --max-time 6 -o /dev/null \
+                -w '%{http_code} %{time_total}' "$target")" || probe_code=$?
+              echo "egress_probe=$target exit=$probe_code result=$probe_meta"
+            done
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
           INNER
