@@ -98,11 +98,12 @@ jobs:
             echo "proxy_env_present=$(env | grep -E '^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=' | cut -d= -f1 | tr '\n' ',' || true)"
             echo "--- gitee api probe ---"
             api_code=0
-            api_meta="$(curl -sS --max-time 8 -o /tmp/gitee-api.json \
-              -w '%{http_code} %{time_total}' \
+            api_meta="$(curl -sS -L --max-time 8 -o /tmp/gitee-api.json \
+              -w '%{http_code} %{time_total} %{size_download}' \
               -H "Authorization: token ${GITEE_TOKEN:-}" \
               'https://api.gitee.com/v5/search/repositories?q=openai&per_page=1')" || api_code=$?
             echo "api_curl_exit=$api_code api_result=$api_meta"
+            head -c 240 /tmp/gitee-api.json 2>/dev/null || true
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
           INNER
