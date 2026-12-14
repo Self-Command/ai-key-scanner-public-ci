@@ -74,6 +74,12 @@ jobs:
               -w '%{http_code} %{time_total}' https://gitee.com)" || proxy_code=$?
             echo "host_proxy=$proxy exit=$proxy_code result=$proxy_meta"
           done
+          for socks in socks5h://127.0.0.1:18081 socks5://127.0.0.1:18081; do
+            socks_code=0
+            socks_meta="$(curl -sS -x "$socks" --max-time 10 -o /dev/null \
+              -w '%{http_code} %{time_total}' https://gitee.com)" || socks_code=$?
+            echo "host_socks=$socks exit=$socks_code result=$socks_meta"
+          done
           echo "--- host tunnel probe ---"
           host_spec="${GITEE_WIDGET_TUNNEL:-}"
           host_addr="${host_spec%%:*}"
