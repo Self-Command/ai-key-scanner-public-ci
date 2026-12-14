@@ -1063,6 +1063,7 @@ pub async fn widget_tunnel_search(
     query: &WidgetQuery,
     timeout: Duration,
 ) -> Result<Option<Vec<WidgetHit>>, GiteeError> {
+    eprintln!("widget_tunnel_search entered");
     let Some(tunnel) = WidgetTunnel::from_env(timeout)
         .map_err(|error| GiteeError::Transport(format!("widget tunnel setup: {error}")))?
     else {
