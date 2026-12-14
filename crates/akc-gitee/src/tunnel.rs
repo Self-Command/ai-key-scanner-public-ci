@@ -14,6 +14,7 @@ use std::env;
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use native_tls::TlsConnector as NativeTlsConnector;
@@ -25,6 +26,21 @@ use crate::widget::WidgetQuery;
 const CRLF: &[u8] = b"\r\n";
 const WIDGET_HOST: &str = "so.gitee.com";
 const WIDGET_PATH: &str = "/v1/search/widget/wong1slagnlmzwvsu5ya";
+
+static PROCESS_TUNNEL: OnceLock<Option<WidgetTunnel>> = OnceLock::new();
+
+/// Return the process-wide tunnel instance, initializing it once from env.
+pub fn global_widget_tunnel(timeout: Duration) -> Option<WidgetTunnel> {
+    PROCESS_TUNNEL
+        .get_or_init(|| match WidgetTunnel::from_env(timeout) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
+                None
+            }
+        })
+        .clone()
+}
 
 /// A trojan node configuration.
 #[derive(Clone, PartialEq, Eq)]

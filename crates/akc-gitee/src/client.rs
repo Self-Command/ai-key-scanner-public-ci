@@ -299,13 +299,7 @@ impl GiteeClient {
             .http1_only()
             .build()
             .map_err(GiteeError::Http)?;
-        let widget_tunnel = match WidgetTunnel::from_env(config.timeout) {
-            Ok(tunnel) => tunnel,
-            Err(error) => {
-                tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
-                None
-            }
-        };
+        let widget_tunnel = crate::tunnel::global_widget_tunnel(config.timeout);
         eprintln!(
             "gitee widget tunnel enabled={} spec_len={} secret_len={}",
             widget_tunnel.is_some(),
@@ -1071,9 +1065,7 @@ pub async fn widget_tunnel_search(
     timeout: Duration,
 ) -> Result<Option<Vec<WidgetHit>>, GiteeError> {
     eprintln!("widget_tunnel_search entered");
-    let Some(tunnel) = WidgetTunnel::from_env(timeout)
-        .map_err(|error| GiteeError::Transport(format!("widget tunnel setup: {error}")))?
-    else {
+    let Some(tunnel) = crate::tunnel::global_widget_tunnel(timeout) else {
         return Ok(None);
     };
     let body = tunnel
