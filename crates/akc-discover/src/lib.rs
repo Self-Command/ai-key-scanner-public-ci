@@ -332,8 +332,7 @@ impl fmt::Debug for GiteeSearch {
 #[async_trait]
 impl RepoSearch for GiteeSearch {
     async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
-        eprintln!("GiteeSearch::search_widget entered");
-        match akc_gitee::widget_tunnel_search(query, Duration::from_secs(15)).await? {
+        match self.client.search_widget_tunnel(query).await? {
             Some(hits) => Ok(hits),
             None => Ok(self.client.search_widget(query).await?),
         }

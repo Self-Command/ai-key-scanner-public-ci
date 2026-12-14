@@ -390,18 +390,8 @@ impl GiteeClient {
         if self.widget_api_fallback.load(Ordering::Relaxed) {
             return self.search_widget_via_api(query).await;
         }
-        if let Some(tunnel) = &self.widget_tunnel {
-            match tunnel.fetch(query).await {
-                Ok(body) => {
-                    let value: Value = serde_json::from_slice(&body)
-                        .map_err(|error| GiteeError::Parse(format!("widget tunnel: {error}")))?;
-                    return parse_widget_value(value);
-                }
-                Err(error) => {
-                    eprintln!("widget tunnel failed: {error}");
-                    tracing::warn!(%error, "widget tunnel failed; falling back to direct transport");
-                }
-            }
+        if let Some(hits) = self.search_widget_tunnel(query).await? {
+            return Ok(hits);
         }
         let result = if self.widget_transport == WidgetTransport::Curl {
             self.search_widget_curl(query, from, size).await
@@ -427,6 +417,23 @@ impl GiteeClient {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Use the tunnel instance created with this client, if configured.
+    pub async fn search_widget_tunnel(
+        &self,
+        query: &WidgetQuery,
+    ) -> Result<Option<Vec<WidgetHit>>, GiteeError> {
+        let Some(tunnel) = &self.widget_tunnel else {
+            return Ok(None);
+        };
+        let body = tunnel
+            .fetch(query)
+            .await
+            .map_err(|error| GiteeError::Transport(format!("widget tunnel: {error}")))?;
+        let value: Value = serde_json::from_slice(&body)
+            .map_err(|error| GiteeError::Parse(format!("widget tunnel: {error}")))?;
+        Ok(Some(parse_widget_value(value)?))
     }
 
     async fn search_widget_via_api(
