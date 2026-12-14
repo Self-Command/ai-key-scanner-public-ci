@@ -887,8 +887,8 @@ impl GiteeClient {
                 truncate_chars(stderr.trim(), MAX_ERROR_BODY_CHARS)
             )));
         }
-        let body = self.sanitize_body(body.as_bytes());
         if status != 200 {
+            let body = self.sanitize_body(body.as_bytes());
             eprintln!(
                 "gitee api curl failed: context={context} status={status} body={}",
                 truncate_chars(&body, MAX_ERROR_BODY_CHARS)
@@ -903,7 +903,7 @@ impl GiteeClient {
                 _ => Err(GiteeError::Status { status, body }),
             };
         }
-        serde_json::from_str(&body).map_err(|error| {
+        serde_json::from_str(body).map_err(|error| {
             eprintln!(
                 "gitee api curl parse failed: context={context} body={}",
                 truncate_chars(&body, MAX_ERROR_BODY_CHARS)
