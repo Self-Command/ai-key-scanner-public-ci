@@ -332,10 +332,7 @@ impl fmt::Debug for GiteeSearch {
 #[async_trait]
 impl RepoSearch for GiteeSearch {
     async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
-        match akc_gitee::widget_tunnel_search(query, Duration::from_secs(8)).await? {
-            Some(hits) => Ok(hits),
-            None => Ok(self.client.search_widget(query).await?),
-        }
+        Ok(self.client.search_widget(query).await?)
     }
 
     async fn repo_detail(&self, full_name: &str) -> Result<RepoMeta, DiscoverError> {
@@ -2012,49 +2009,69 @@ impl Discoverer {
                     };
                 }
                 cooling_rounds = 0;
-                for query in batch {
-                    if discovery_deadline_reached() {
-                        break 'coverage "run_deadline_reached".to_owned();
-                    }
-                    if stats.coverage_queries >= budget {
-                        break 'coverage "coverage_budget_exhausted".to_owned();
-                    }
-                    stats.queries_run += 1;
-                    stats.coverage_queries += 1;
-                    let page_limit = self
-                        .config
-                        .engine
-                        .coverage_pages_per_query
-                        .min(options.pages)
-                        .max(1);
-                    let mut observed = false;
-                    for page in 1..=page_limit {
-                        if discovery_deadline_reached() {
-                            break 'coverage "run_deadline_reached".to_owned();
+                let remaining = budget.saturating_sub(stats.coverage_queries) as usize;
+                let batch: Vec<String> = batch.into_iter().take(remaining).collect();
+                if batch.is_empty() {
+                    break 'coverage "coverage_budget_exhausted".to_owned();
+                }
+                stats.queries_run = stats
+                    .queries_run
+                    .saturating_add(u64::try_from(batch.len()).unwrap_or(u64::MAX));
+                stats.coverage_queries = stats
+                    .coverage_queries
+                    .saturating_add(u64::try_from(batch.len()).unwrap_or(u64::MAX));
+                let page_limit = self
+                    .config
+                    .engine
+                    .coverage_pages_per_query
+                    .min(options.pages)
+                    .max(1);
+                let workers = options.query_workers.max(1).min(8);
+                let mut results = futures::stream::iter(batch.into_iter().map(|query| {
+                    let sort_by_f = options.sort_by_f.clone();
+                    async move {
+                        let mut pages = Vec::new();
+                        for page in 1..=page_limit {
+                            if discovery_deadline_reached() {
+                                break;
+                            }
+                            let widget_query = WidgetQuery::new(query.as_str())
+                                .page(page)
+                                .size(options.page_size)
+                                .sort_by_f(sort_by_f.clone())
+                                .query_id(options.query_id);
+                            let result = bounded_keyword_widget(
+                                search,
+                                &widget_query,
+                                options.page_timeout_s,
+                            )
+                            .await;
+                            let empty = result.as_ref().is_ok_and(Vec::is_empty);
+                            pages.push((page, result));
+                            if empty {
+                                break;
+                            }
                         }
-                        let widget_query = WidgetQuery::new(query.as_str())
-                            .page(page)
-                            .size(options.page_size)
-                            .sort_by_f(options.sort_by_f.clone())
-                            .query_id(options.query_id);
+                        (query, pages)
+                    }
+                }))
+                .buffer_unordered(workers);
+                while let Some((query, pages)) = results.next().await {
+                    let mut observed = false;
+                    let mut failed = false;
+                    for (page, result) in pages {
                         stats.widget_requests += 1;
                         stats.requests += 1;
-                        match search.search_widget(&widget_query).await {
+                        match result {
                             Ok(hits) => {
                                 observed = true;
                                 stats.hits += hits.len() as u64;
-                                if hits.is_empty() {
-                                    break;
-                                }
                             }
                             Err(error) => {
+                                failed = true;
                                 stats.errors += 1;
                                 stats.widget_errors += 1;
                                 record_search_error(&mut stats, &error);
-                                if !observed {
-                                    engine.record_error(&query);
-                                }
-                                break;
                             }
                         }
                         if discovery_deadline_reached() {
@@ -2075,6 +2092,8 @@ impl Discoverer {
                     }
                     if observed {
                         engine.record_run(&query, 0);
+                    } else if failed {
+                        engine.record_error(&query);
                     }
                 }
                 if let Err(error) = persist_engine(

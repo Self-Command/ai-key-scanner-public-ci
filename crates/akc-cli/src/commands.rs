@@ -260,6 +260,11 @@ fn discovery_out_dir(value: &str) -> String {
 fn production_search() -> Result<SearchBackend, PipelineError> {
     let mut config = GiteeConfig::default()
         .with_widget_transport(WidgetTransport::Curl)
+        // The system curl is challenged by so.gitee.com with HTTP 405 on this
+        // host.  Use the Chrome-fingerprint curl-impersonate binary directly
+        // instead of paying for a guaranteed challenge on every query.
+        .with_widget_curl_bin("")
+        .with_widget_impersonate_bin("/usr/local/bin/curl-impersonate-chrome")
         .with_timeout(std::time::Duration::from_secs(15));
     // Keyword discovery has a per-request hard timeout at the scheduler
     // boundary. Repeating a slow request here multiplies tail latency instead

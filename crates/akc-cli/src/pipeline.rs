@@ -1253,7 +1253,10 @@ where
             // Python's keyword loop fetches up to four search pages
             // concurrently (`min(4, detail_workers)`).  This is per query, so
             // one slow page cannot block the rest of the batch.
-            query_workers: 2,
+            // Coverage is query-bound: each widget request takes seconds.
+            // Four independent queries in flight cut a 1,073-word audit from
+            // roughly an hour to tens of minutes without changing findings.
+            query_workers: 4,
             // The keyword cold pass is bounded by the first widget page: the
             // second page is mostly older/duplicate relevance results and
             // doubles discovery latency for little new supply.

@@ -390,25 +390,32 @@ impl GiteeClient {
         if self.widget_api_fallback.load(Ordering::Relaxed) {
             return self.search_widget_via_api(query).await;
         }
-        if let Some(hits) = self.search_widget_tunnel(query).await? {
-            return Ok(hits);
+        // Production selects Curl explicitly because so.gitee.com rejects the
+        // reqwest TLS fingerprint. Do not spend the tunnel timeout first on
+        // that path; curl-impersonate is the measured working transport.
+        if self.widget_transport == WidgetTransport::Curl {
+            return self.search_widget_curl(query, from, size).await;
         }
-        let result = if self.widget_transport == WidgetTransport::Curl {
-            self.search_widget_curl(query, from, size).await
-        } else {
-            let mut url = self.widget_url.clone();
-            {
-                let mut parameters = url.query_pairs_mut();
-                parameters.append_pair("query", &query.query_id.to_string());
-                parameters.append_pair("q", &query.query);
-                parameters.append_pair("from", &from.to_string());
-                parameters.append_pair("size", &size.to_string());
-                parameters.append_pair("sort_by_f", &query.sort_by_f);
+        match self.search_widget_tunnel(query).await {
+            Ok(Some(hits)) => return Ok(hits),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "Gitee widget tunnel failed; falling back to curl");
             }
-            self.get_json(url, widget_headers(), AuthMode::Never, "widget search")
-                .await
-                .and_then(parse_widget_value)
-        };
+        }
+        let mut url = self.widget_url.clone();
+        {
+            let mut parameters = url.query_pairs_mut();
+            parameters.append_pair("query", &query.query_id.to_string());
+            parameters.append_pair("q", &query.query);
+            parameters.append_pair("from", &from.to_string());
+            parameters.append_pair("size", &size.to_string());
+            parameters.append_pair("sort_by_f", &query.sort_by_f);
+        }
+        let result = self
+            .get_json(url, widget_headers(), AuthMode::Never, "widget search")
+            .await
+            .and_then(parse_widget_value);
         match result {
             Ok(hits) => Ok(hits),
             Err(error) if widget_should_fallback(&error) => {
@@ -494,6 +501,7 @@ impl GiteeClient {
             .arg("--silent")
             .arg("--show-error")
             .arg("--http1.1")
+            .arg("--ipv4")
             .arg("--max-time")
             .arg(&timeout_secs)
             .arg("-H")
