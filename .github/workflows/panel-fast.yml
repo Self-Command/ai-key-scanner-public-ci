@@ -52,6 +52,8 @@ jobs:
           set -eu
           f="/data/runs/$RUN_ID/stdout.log"
           echo "stdout_bytes=$(wc -c < "$f" 2>/dev/null || echo 0)"
-          tail -25 "$f" 2>/dev/null || true
+          grep -aE "WARN|ERROR|failed|tunnel|curl|detail" "$f" 2>/dev/null | tail -40 || true
+          echo "--- tail ---"
+          tail -40 "$f" 2>/dev/null || true
           INNER
           REMOTE
