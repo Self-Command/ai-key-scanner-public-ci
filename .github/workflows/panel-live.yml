@@ -71,6 +71,27 @@ jobs:
             ls -la "/data/runs/'"$RUN_ID"'" || true
             echo "--- processes ---"
             ps -ef | grep -E "akc-cli|gitee-key-scan|pipeline" | grep -v grep || true
+            echo "--- tunnel reachability ---"
+            spec="${GITEE_WIDGET_TUNNEL:-}"
+            host="${spec%%:*}"
+            rest="${spec#*:}"
+            port="${rest%%:*}"
+            if [ -n "$host" ] && [ -n "$port" ]; then
+              echo "tunnel_host_len=${#host} tunnel_port=$port"
+              if getent hosts "$host" >/dev/null 2>&1; then
+                echo "tunnel_dns=ok"
+              else
+                echo "tunnel_dns=failed"
+              fi
+              code=0
+              curl -k -sS --connect-timeout 5 --max-time 7 -o /dev/null \
+                "https://$host:$port/" 2>/tmp/tunnel.err || code=$?
+              echo "tunnel_curl_exit=$code"
+              sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' /tmp/tunnel.err | head -3 || true
+            else
+              echo "tunnel_config=missing"
+            fi
+            echo "proxy_env_present=$(env | grep -E '^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=' | cut -d= -f1 | tr '\n' ',' || true)"
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
           '
