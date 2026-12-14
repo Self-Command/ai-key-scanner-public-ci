@@ -56,7 +56,7 @@ pub use api::{
 };
 pub use client::{
     API_ROOT, DEFAULT_POOL_MAX_IDLE_PER_HOST, DEFAULT_USER_AGENT, GiteeClient, GiteeConfig,
-    WIDGET_URL, WidgetTransport,
+    WIDGET_URL, WidgetTransport, widget_tunnel_search,
 };
 pub use error::GiteeError;
 pub use ratelimit::GiteeMetrics;

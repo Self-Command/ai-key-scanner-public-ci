@@ -332,7 +332,10 @@ impl fmt::Debug for GiteeSearch {
 #[async_trait]
 impl RepoSearch for GiteeSearch {
     async fn search_widget(&self, query: &WidgetQuery) -> Result<Vec<WidgetHit>, DiscoverError> {
-        Ok(self.client.search_widget(query).await?)
+        match akc_gitee::widget_tunnel_search(query, Duration::from_secs(15)).await? {
+            Some(hits) => Ok(hits),
+            None => Ok(self.client.search_widget(query).await?),
+        }
     }
 
     async fn repo_detail(&self, full_name: &str) -> Result<RepoMeta, DiscoverError> {

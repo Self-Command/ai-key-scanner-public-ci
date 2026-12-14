@@ -1054,6 +1054,29 @@ fn should_try_impersonate(error: &GiteeError) -> bool {
     }
 }
 
+/// Try the configured trojan tunnel for one widget page.
+///
+/// `Ok(None)` means no tunnel is configured; the caller can use the normal
+/// client transport.  A configured tunnel error is returned instead of
+/// silently falling back, so discovery can report the real transport failure.
+pub async fn widget_tunnel_search(
+    query: &WidgetQuery,
+    timeout: Duration,
+) -> Result<Option<Vec<WidgetHit>>, GiteeError> {
+    let Some(tunnel) = WidgetTunnel::from_env(timeout)
+        .map_err(|error| GiteeError::Transport(format!("widget tunnel setup: {error}")))?
+    else {
+        return Ok(None);
+    };
+    let body = tunnel
+        .fetch(query)
+        .await
+        .map_err(|error| GiteeError::Transport(format!("widget tunnel: {error}")))?;
+    let value: Value = serde_json::from_slice(&body)
+        .map_err(|error| GiteeError::Parse(format!("widget tunnel: {error}")))?;
+    Ok(Some(parse_widget_value(value)?))
+}
+
 fn parse_widget_value(value: Value) -> Result<Vec<WidgetHit>, GiteeError> {
     let response: WidgetResponse = serde_json::from_value(value).map_err(|error| {
         GiteeError::Parse(format!("widget search: unexpected response shape: {error}"))
