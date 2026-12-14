@@ -40,6 +40,17 @@ jobs:
           ss -ltnp 2>/dev/null | head -40 || true
           echo "--- host proxy processes ---"
           ps -ef | grep -Ei 'xray|v2ray|clash|trojan|socks|proxy' | grep -v grep | head -20 || true
+          echo "--- egress broker ---"
+          ps -o pid,ppid,user,args -p 1002 || true
+          readlink /proc/1002/exe 2>/dev/null || true
+          tr '\0' '\n' < /proc/1002/environ 2>/dev/null | cut -d= -f1 | sort | head -30 || true
+          echo "--- host proxy probe ---"
+          for proxy in http://127.0.0.1:18080 http://127.0.0.1:18081; do
+            proxy_code=0
+            proxy_meta="$(curl -sS -x "$proxy" --max-time 8 -o /dev/null \
+              -w '%{http_code} %{time_total}' https://gitee.com)" || proxy_code=$?
+            echo "host_proxy=$proxy exit=$proxy_code result=$proxy_meta"
+          done
           echo "--- host tunnel probe ---"
           host_spec="${GITEE_WIDGET_TUNNEL:-}"
           host_addr="${host_spec%%:*}"
