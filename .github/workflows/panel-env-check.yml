@@ -59,7 +59,7 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *pipeline*) echo "$p $c"; tr "\000" "\n" < "$p/environ" 2>/dev/null | awk -F= "/^GITEE_(TOKEN|WIDGET_TUNNEL|WIDGET_TUNNEL_SECRET)=/{print \$1\"_len=\"length(\$2)}";; esac; fi; done; echo "---run files---"; ls -la /data/runs/df58691792462d49d53fae340983ea6a; echo "---stdout-head---"; head -40 /data/runs/df58691792462d49d53fae340983ea6a/stdout.log 2>/dev/null || true; echo "---events---"; tail -30 /data/runs/df58691792462d49d53fae340983ea6a/events.jsonl 2>/dev/null || true'"'"''
+            'cd /opt/ai-key-scanner; echo "---processes---"; docker compose exec -T api sh -c '"'"'for p in /proc/[0-9]*; do if [ -r "$p/cmdline" ]; then c=$(tr "\000" " " < "$p/cmdline" 2>/dev/null); case "$c" in *pipeline*) echo "$p $c"; tr "\000" "\n" < "$p/environ" 2>/dev/null | awk -F= "/^GITEE_(TOKEN|WIDGET_TUNNEL|WIDGET_TUNNEL_SECRET)=/{print \$1\"_len=\"length(\$2)}";; esac; fi; done; echo "---run files---"; ls -la /data/runs/fc25536a5e5dc3b1bd00317107c2db30; echo "---stdout-head---"; head -40 /data/runs/fc25536a5e5dc3b1bd00317107c2db30/stdout.log 2>/dev/null || true; echo "---events---"; tail -30 /data/runs/fc25536a5e5dc3b1bd00317107c2db30/events.jsonl 2>/dev/null || true'"'"''
 
       - name: Check scanner binary and token visibility
         env:
@@ -68,7 +68,7 @@ jobs:
         run: |
           ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" \
-            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then echo -n "client_marker="; grep -a -o -m1 "widget tunnel failed" "$b" || true; echo -n "env_marker="; grep -a -o -m1 "GITEE_WIDGET_TUNNEL" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "secret_container=$(printenv GITEE_WIDGET_TUNNEL_SECRET | wc -c)"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/df58691792462d49d53fae340983ea6a/stdout.log 2>/dev/null || true'"'"''
+            'cd /opt/ai-key-scanner; docker compose exec -T api sh -c '"'"'b=$(command -v gitee-key-scan || true); echo "bin=$b"; if [ -n "$b" ]; then echo -n "client_marker="; grep -a -o -m1 "widget tunnel failed" "$b" || true; echo -n "env_marker="; grep -a -o -m1 "GITEE_WIDGET_TUNNEL" "$b" || true; fi; echo "token_container=$(printenv GITEE_TOKEN | wc -c)"; echo "tunnel_container=$(printenv GITEE_WIDGET_TUNNEL | wc -c)"; echo "secret_container=$(printenv GITEE_WIDGET_TUNNEL_SECRET | wc -c)"; echo "---tunnel-warnings---"; grep -ai "tunnel" /data/runs/fc25536a5e5dc3b1bd00317107c2db30/stdout.log 2>/dev/null || true'"'"''
 
       - name: Check stored Gitee token row
         env:
