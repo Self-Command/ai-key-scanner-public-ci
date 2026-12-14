@@ -49,7 +49,7 @@ jobs:
           print(json.dumps({"status":d.get("status"),"elapsed_s":d.get("elapsed_s"),"progress":d.get("progress") or {}},ensure_ascii=False))
           '
           echo "--- recent events ---"
-          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/events?limit=20" | python3 -c '
+          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/events?limit=2000" | python3 -c '
           import json,sys
           d=json.load(sys.stdin)
           for i in d.get("items",[])[-8:]:
