@@ -875,6 +875,11 @@ impl GiteeClient {
         let (body, status) = split_curl_status(&stdout);
         if !output.status.success() && status == 0 {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            eprintln!(
+                "gitee api curl failed: context={context} exit={} stderr={}",
+                output.status,
+                truncate_chars(stderr.trim(), MAX_ERROR_BODY_CHARS)
+            );
             return Err(GiteeError::Transport(format!(
                 "{} exited with {}: {}",
                 bin.display(),
@@ -884,6 +889,10 @@ impl GiteeClient {
         }
         let body = self.sanitize_body(body.as_bytes());
         if status != 200 {
+            eprintln!(
+                "gitee api curl failed: context={context} status={status} body={}",
+                truncate_chars(&body, MAX_ERROR_BODY_CHARS)
+            );
             return match status {
                 401 | 403 => Err(GiteeError::Auth { status, body }),
                 429 => Err(GiteeError::RateLimited {
@@ -895,6 +904,10 @@ impl GiteeClient {
             };
         }
         serde_json::from_str(&body).map_err(|error| {
+            eprintln!(
+                "gitee api curl parse failed: context={context} body={}",
+                truncate_chars(&body, MAX_ERROR_BODY_CHARS)
+            );
             GiteeError::Parse(format!("{context}: invalid JSON response: {error}"))
         })
     }
