@@ -56,9 +56,9 @@ jobs:
             print(json.dumps({"seq":i.get("seq"),"event":i.get("event"),"payload":i.get("payload") or {}},ensure_ascii=False))
           '
           echo "--- container discovery log ---"
-          docker compose -f docker-compose.yml exec -T api sh -c '
+          docker compose -f docker-compose.yml exec -T -e RUN_ID="$RUN_ID" api sh -s <<'INNER'
             set -eu
-            f="/data/runs/'"$RUN_ID"'/stdout.log"
+            f="/data/runs/$RUN_ID/stdout.log"
             if [ -f "$f" ]; then
               echo "stdout_bytes=$(wc -c < "$f")"
               grep -aE "direct tunnel|widget tunnel|widget search failed|discovery_progress|queries_run|request failed" "$f" | tail -40 || true
@@ -68,7 +68,7 @@ jobs:
               echo "stdout missing"
             fi
             echo "--- run files ---"
-            ls -la "/data/runs/'"$RUN_ID"'" || true
+            ls -la "/data/runs/$RUN_ID" || true
             echo "--- processes ---"
             ps -ef | grep -E "akc-cli|gitee-key-scan|pipeline" | grep -v grep || true
             echo "--- tunnel reachability ---"
@@ -94,5 +94,5 @@ jobs:
             echo "proxy_env_present=$(env | grep -E '^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=' | cut -d= -f1 | tr '\n' ',' || true)"
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
-          '
+          INNER
           REMOTE
