@@ -1650,6 +1650,7 @@ impl Admission {
             )?;
             return Ok(AdmissionDecision::Skipped);
         }
+        let family_wait = Instant::now() + Duration::from_secs(10);
         while !self
             .family_gate
             .try_admit(&discovery_query, self.family_gate.round())
@@ -1658,10 +1659,27 @@ impl Admission {
                 self.deadline_hit = self.config.deadline_reached();
                 return Ok(AdmissionDecision::Stop);
             }
+            if self
+                .family_gate
+                .is_blocked(&discovery_query, self.family_gate.round())
+                || Instant::now() >= family_wait
+            {
+                self.skipped += 1;
+                self.emit_skip(
+                    &repo,
+                    "family_busy",
+                    "family admission became blocked or stayed saturated; skipping this candidate"
+                        .to_owned(),
+                )?;
+                return Ok(AdmissionDecision::Skipped);
+            }
             thread::sleep(Duration::from_millis(25));
         }
         if let Some(store) = &self.state {
-            store.add_repo(&repo)?;
+            if let Err(error) = store.add_repo(&repo) {
+                self.family_gate.release(&discovery_query);
+                return Err(error.into());
+            }
         }
         let ordinal = self.accepted.saturating_add(1);
         repo.metadata.insert(
@@ -1673,7 +1691,7 @@ impl Admission {
                 ordinal
             )),
         );
-        emit_event_with_fields(
+        if let Err(source) = emit_event_with_fields(
             &self.events,
             &Event::RepoDiscovered {
                 n: ordinal,
@@ -1685,8 +1703,10 @@ impl Admission {
                 source: repo.source.clone(),
             },
             serde_json::json!({ "discovery_query": discovery_query }),
-        )
-        .map_err(|source| ledger_error(&self.events, source))?;
+        ) {
+            self.family_gate.release(&discovery_query);
+            return Err(ledger_error(&self.events, source));
+        }
 
         let mut queued = repo;
         let queued_at = format_rfc3339(Utc::now());
@@ -1694,7 +1714,7 @@ impl Admission {
             .metadata
             .insert("queued_at".to_owned(), Value::String(queued_at));
         loop {
-            if self.stop.load(Ordering::SeqCst) {
+            if self.stop.load(Ordering::SeqCst) || self.config.deadline_reached() {
                 self.family_gate.release(&discovery_query);
                 self.skipped += 1;
                 self.emit_skip(
