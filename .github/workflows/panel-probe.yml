@@ -43,5 +43,22 @@ jobs:
             head -c 100 /tmp/probe.json 2>/dev/null || true
             echo
           done
+          echo "--- exact api variants ---"
+          url='https://api.gitee.com/api/v5/repos/oschina/git-osc'
+          for variant in plain with_ua with_ua_accept http11; do
+            code=0
+            case "$variant" in
+              plain) args="" ;;
+              with_ua) args="-H User-Agent:gitee-key-scan/0.1.0" ;;
+              with_ua_accept) args="-H Accept:application/json -H User-Agent:gitee-key-scan/0.1.0" ;;
+              http11) args="--http1.1 --ipv4 -H Accept:application/json -H User-Agent:gitee-key-scan/0.1.0" ;;
+            esac
+            meta="$(curl-impersonate-chrome -4 --max-time 8 -sS -o /tmp/exact.json \
+              -w '%{http_code} %{time_total} %{size_download}' \
+              -H "Authorization: token ${GITEE_TOKEN:-}" $args "$url")" || code=$?
+            echo "exact_api_variant=$variant exit=$code result=$meta"
+            head -c 80 /tmp/exact.json 2>/dev/null || true
+            echo
+          done
           INNER
           REMOTE
