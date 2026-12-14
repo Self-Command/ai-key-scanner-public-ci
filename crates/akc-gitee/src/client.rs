@@ -299,6 +299,23 @@ impl GiteeClient {
             .http1_only()
             .build()
             .map_err(GiteeError::Http)?;
+        let widget_tunnel = match WidgetTunnel::from_env(config.timeout) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
+                None
+            }
+        };
+        eprintln!(
+            "gitee widget tunnel enabled={} spec_len={} secret_len={}",
+            widget_tunnel.is_some(),
+            std::env::var("GITEE_WIDGET_TUNNEL")
+                .map(|value| value.trim().len())
+                .unwrap_or(0),
+            std::env::var("GITEE_WIDGET_TUNNEL_SECRET")
+                .map(|value| value.len())
+                .unwrap_or(0)
+        );
         Ok(Self {
             http,
             api_base,
@@ -318,13 +335,7 @@ impl GiteeClient {
             widget_transport: config.widget_transport,
             widget_curl_bin: config.widget_curl_bin,
             widget_impersonate_bin: config.widget_impersonate_bin,
-            widget_tunnel: match WidgetTunnel::from_env(config.timeout) {
-                Ok(tunnel) => tunnel,
-                Err(error) => {
-                    tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
-                    None
-                }
-            },
+            widget_tunnel,
             widget_api_fallback: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -387,6 +398,7 @@ impl GiteeClient {
                     return parse_widget_value(value);
                 }
                 Err(error) => {
+                    eprintln!("widget tunnel failed: {error}");
                     tracing::warn!(%error, "widget tunnel failed; falling back to direct transport");
                 }
             }
