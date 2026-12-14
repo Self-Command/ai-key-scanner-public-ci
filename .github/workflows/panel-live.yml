@@ -44,6 +44,10 @@ jobs:
           ps -o pid,ppid,user,args -p 1002 || true
           readlink /proc/1002/exe 2>/dev/null || true
           tr '\0' '\n' < /proc/1002/environ 2>/dev/null | cut -d= -f1 | sort | head -30 || true
+          echo "--- sing-box process ---"
+          ps -o pid,ppid,user,args -p 1018 || true
+          echo "--- proxy config files ---"
+          find /etc /opt -maxdepth 3 \( -iname '*sing*' -o -iname '*egress*' \) 2>/dev/null | head -30 || true
           echo "--- egress broker config shape ---"
           python3 - <<'PY' || true
           import json
