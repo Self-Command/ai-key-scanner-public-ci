@@ -158,7 +158,7 @@ pub struct SharedArgs {
     #[arg(long, default_value_t = DEFAULT_MAX_REPOS_PER_OWNER, value_name = "N")]
     pub max_repos_per_owner: u32,
 
-    /// Enable the metadata relevance gate (default on for the CLI).
+    /// Enable the metadata relevance gate (opt-in, matching the Python panel).
     #[arg(long, overrides_with = "no_repo_relevance_enabled")]
     pub repo_relevance_enabled: bool,
 
@@ -612,7 +612,7 @@ impl SharedArgs {
             range_boundary_guard: self.range_boundary_guard,
             range_direction: self.range_direction.clone(),
             max_repos_per_owner: self.max_repos_per_owner,
-            repo_relevance_enabled: !self.no_repo_relevance_enabled,
+            repo_relevance_enabled: self.repo_relevance_enabled && !self.no_repo_relevance_enabled,
             repo_relevance_min_score: self.repo_relevance_min_score,
             repo_relevance_strong_terms: clean_csv(&self.repo_relevance_strong_terms),
             repo_relevance_weak_terms: clean_csv(&self.repo_relevance_weak_terms),
@@ -1028,7 +1028,7 @@ mod tests {
         assert_eq!(params.clone_timeout_s, DEFAULT_CLONE_TIMEOUT_SECS);
         assert_eq!(params.kingfisher_jobs, DEFAULT_KINGFISHER_JOBS);
         assert_eq!(params.history_pages, DEFAULT_HISTORY_PAGES);
-        assert!(params.repo_relevance_enabled);
+        assert!(!params.repo_relevance_enabled);
         assert_eq!(params.repo_relevance_min_score, 2);
         assert!(params.repo_relevance_manual_exempt);
         assert_eq!(params.gitlab_code_prefilter_mode, "off");
