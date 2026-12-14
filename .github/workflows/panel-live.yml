@@ -65,4 +65,10 @@ jobs:
           else
             echo "stdout missing"
           fi
+          echo "--- process ---"
+          ps -o pid,ppid,stat,etime,time,pcpu,pmem,wchan:24,cmd -p 48 || true
+          echo "--- run files ---"
+          ls -la "/data/runs/$RUN_ID" || true
+          echo "--- state files ---"
+          ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
           REMOTE
