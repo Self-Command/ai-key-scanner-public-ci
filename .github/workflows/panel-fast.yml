@@ -55,5 +55,7 @@ jobs:
           grep -aE "WARN|ERROR|failed|tunnel|curl|detail" "$f" 2>/dev/null | tail -40 || true
           echo "--- tail ---"
           tail -40 "$f" 2>/dev/null || true
+          echo "--- processes ---"
+          ps -eo pid,ppid,stat,etime,pcpu,args | grep -E "akc-cli|git|kingfisher" | grep -v grep || true
           INNER
           REMOTE
