@@ -1,0 +1,47 @@
+name: Panel Gitee API probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+
+      - name: Probe detail transports
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/ai-key-scanner
+          set -a
+          . ./.env
+          set +a
+          docker compose -f docker-compose.yml exec -T api sh -s <<'INNER'
+          set -eu
+          for url in \
+            'https://so.gitee.com/api/v5/repos/oschina/git-osc' \
+            'https://so.gitee.com/v1/repos/oschina/git-osc' \
+            'https://gitee.com/api/v5/repos/oschina/git-osc' \
+            'https://api.gitee.com/api/v5/repos/oschina/git-osc'; do
+            code=0
+            meta="$(curl-impersonate-chrome -4 --max-time 6 -sS -o /tmp/probe.json \
+              -w '%{http_code} %{time_total} %{size_download}' \
+              -H "Authorization: token ${GITEE_TOKEN:-}" "$url")" || code=$?
+            echo "detail_probe_exit=$code result=$meta"
+            head -c 100 /tmp/probe.json 2>/dev/null || true
+            echo
+          done
+          INNER
+          REMOTE
