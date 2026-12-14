@@ -299,7 +299,13 @@ impl GiteeClient {
             .http1_only()
             .build()
             .map_err(GiteeError::Http)?;
-        let widget_tunnel = crate::tunnel::global_widget_tunnel(config.timeout);
+        let widget_tunnel = match WidgetTunnel::from_env(config.timeout) {
+            Ok(tunnel) => tunnel,
+            Err(error) => {
+                tracing::warn!(%error, "Gitee widget tunnel configuration is invalid");
+                None
+            }
+        };
         eprintln!(
             "gitee widget tunnel enabled={} spec_len={} secret_len={}",
             widget_tunnel.is_some(),
@@ -1064,17 +1070,25 @@ pub async fn widget_tunnel_search(
     query: &WidgetQuery,
     timeout: Duration,
 ) -> Result<Option<Vec<WidgetHit>>, GiteeError> {
-    eprintln!("widget_tunnel_search entered");
-    let Some(tunnel) = crate::tunnel::global_widget_tunnel(timeout) else {
+    eprintln!("direct tunnel entered");
+    let Some(tunnel) = WidgetTunnel::from_env(timeout)
+        .map_err(|error| GiteeError::Transport(format!("widget tunnel configuration: {error}")))?
+    else {
+        eprintln!("direct tunnel disabled");
         return Ok(None);
     };
-    let body = tunnel
-        .fetch(query)
-        .await
-        .map_err(|error| GiteeError::Transport(format!("widget tunnel: {error}")))?;
+    let body = match tunnel.fetch(query).await {
+        Ok(body) => body,
+        Err(error) => {
+            eprintln!("direct tunnel error: {error}");
+            return Err(GiteeError::Transport(format!("widget tunnel: {error}")));
+        }
+    };
     let value: Value = serde_json::from_slice(&body)
         .map_err(|error| GiteeError::Parse(format!("widget tunnel: {error}")))?;
-    Ok(Some(parse_widget_value(value)?))
+    let hits = parse_widget_value(value)?;
+    eprintln!("direct tunnel ok bytes={} hits={}", body.len(), hits.len());
+    Ok(Some(hits))
 }
 
 fn parse_widget_value(value: Value) -> Result<Vec<WidgetHit>, GiteeError> {
