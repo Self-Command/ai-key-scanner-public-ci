@@ -210,6 +210,24 @@ jobs:
                 echo "gitee_probe=$host family=$family exit=$fam_code result=$fam_meta"
               done
             done
+            echo "--- widget probe ---"
+            widget_code=0
+            widget_meta="$(curl -4 --http1.1 -sS --max-time 8 \
+              -o /tmp/widget.json \
+              -w '%{http_code} %{time_total} %{size_download}' \
+              -H 'Accept: application/json' \
+              -H 'User-Agent: Mozilla/5.0' \
+              -H 'Referer: https://so.gitee.com/' \
+              -H 'userid: gitee-key-scan' \
+              --get \
+              --data-urlencode 'query=1048' \
+              --data-urlencode 'q=openai' \
+              --data-urlencode 'from=0' \
+              --data-urlencode 'size=20' \
+              --data-urlencode 'sort_by_f=' \
+              'https://so.gitee.com/v1/search/widget/wong1slagnlmzwvsu5ya')" || widget_code=$?
+            echo "widget_curl_exit=$widget_code result=$widget_meta"
+            head -c 200 /tmp/widget.json 2>/dev/null || true
             echo "--- public relay probes ---"
             for target in \
               'https://r.jina.ai/http://gitee.com' \
