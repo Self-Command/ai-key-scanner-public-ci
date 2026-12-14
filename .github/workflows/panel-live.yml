@@ -101,7 +101,7 @@ jobs:
             api_meta="$(curl -sS -L --max-time 8 -o /tmp/gitee-api.json \
               -w '%{http_code} %{time_total} %{size_download}' \
               -H "Authorization: token ${GITEE_TOKEN:-}" \
-              'https://api.gitee.com/v5/search/repositories?q=openai&per_page=1')" || api_code=$?
+              'https://api.gitee.com/api/v5/search/repositories?q=openai&per_page=1')" || api_code=$?
             echo "api_curl_exit=$api_code api_result=$api_meta"
             head -c 240 /tmp/gitee-api.json 2>/dev/null || true
             echo "--- state files ---"
