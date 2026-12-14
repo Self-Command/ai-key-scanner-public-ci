@@ -1115,6 +1115,7 @@ impl RepoAcceptor {
     }
 
     fn reject(&self, reason: &str, stats: &mut DiscoveryStats) -> RepoAdmission {
+        stats.gated = stats.gated.saturating_add(1);
         *stats
             .filtered_by_reason
             .entry(reason.to_owned())
@@ -1827,13 +1828,11 @@ impl Discoverer {
                                     }
                                     RepoAdmission::DeferFallback => {}
                                     RepoAdmission::Reject => {
-                                        query_rejections = query_rejections.saturating_add(1);
                                         engine.record_keyword_rejection(&query);
                                     }
                                 }
                             }
                             GateDecision::Reject(reason) => {
-                                query_rejections = query_rejections.saturating_add(1);
                                 engine.record_keyword_rejection(&query);
                                 record_gate_rejection(&mut stats, reason);
                             }

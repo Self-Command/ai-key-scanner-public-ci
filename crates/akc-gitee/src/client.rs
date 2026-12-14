@@ -889,10 +889,12 @@ impl GiteeClient {
         }
         if status != 200 {
             let body = self.sanitize_body(body.as_bytes());
-            eprintln!(
-                "gitee api curl failed: context={context} status={status} body={}",
-                truncate_chars(&body, MAX_ERROR_BODY_CHARS)
-            );
+            if status != 404 {
+                eprintln!(
+                    "gitee api curl failed: context={context} status={status} body={}",
+                    truncate_chars(&body, MAX_ERROR_BODY_CHARS)
+                );
+            }
             return match status {
                 401 | 403 => Err(GiteeError::Auth { status, body }),
                 429 => Err(GiteeError::RateLimited {
