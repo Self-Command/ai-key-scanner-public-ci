@@ -58,7 +58,10 @@ jobs:
           echo "--- discovery log ---"
           f="/data/runs/$RUN_ID/stdout.log"
           if [ -f "$f" ]; then
+            echo "stdout_bytes=$(wc -c < "$f")"
             grep -aE "direct tunnel|widget tunnel|widget search failed|discovery_progress|queries_run|request failed" "$f" | tail -40 || true
+            echo "--- stdout tail ---"
+            tail -80 "$f" || true
           else
             echo "stdout missing"
           fi
