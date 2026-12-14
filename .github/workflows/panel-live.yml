@@ -160,6 +160,8 @@ jobs:
             ls -la "/data/runs/$RUN_ID" || true
             echo "--- processes ---"
             ps -ef | grep -E "akc-cli|gitee-key-scan|pipeline" | grep -v grep || true
+            echo "--- all container processes ---"
+            ps -ef || true
             echo "--- tunnel reachability ---"
             spec="${GITEE_WIDGET_TUNNEL:-}"
             host="${spec%%:*}"
@@ -198,6 +200,17 @@ jobs:
               probe_meta="$(curl -sS -L --max-time 6 -o /dev/null \
                 -w '%{http_code} %{time_total}' "$target")" || probe_code=$?
               echo "egress_probe=$target exit=$probe_code result=$probe_meta"
+            done
+            echo "--- public relay probes ---"
+            for target in \
+              'https://r.jina.ai/http://gitee.com' \
+              'https://r.jina.ai/https://gitee.com' \
+              'https://api.allorigins.win/raw?url=https%3A%2F%2Fgitee.com%2Fapi%2Fv5%2Fsearch%2Frepositories%3Fq%3Dopenai%26per_page%3D1' \
+              'https://corsproxy.io/?https://gitee.com'; do
+              relay_code=0
+              relay_meta="$(curl -sS -L --max-time 10 -o /dev/null \
+                -w '%{http_code} %{time_total}' "$target")" || relay_code=$?
+              echo "relay_probe_exit=$relay_code result=$relay_meta"
             done
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
