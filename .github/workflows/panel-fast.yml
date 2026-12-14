@@ -48,6 +48,13 @@ jobs:
           d=json.load(sys.stdin)
           print(json.dumps({"status":d.get("status"),"elapsed_s":d.get("elapsed_s"),"progress":d.get("progress") or {}},ensure_ascii=False))
           '
+          echo "--- recent events ---"
+          curl -fsS -b "$JAR" -H "X-CSRF-Token: $CSRF" "$BASE/api/runs/$RUN_ID/events?limit=20" | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)
+          for i in d.get("items",[])[-8:]:
+            print(json.dumps({"seq":i.get("seq"),"event":i.get("event"),"payload":i.get("payload") or {}},ensure_ascii=False))
+          '
           docker compose -f docker-compose.yml exec -T -e RUN_ID="$RUN_ID" api sh -s <<'INNER'
           set -eu
           f="/data/runs/$RUN_ID/stdout.log"
