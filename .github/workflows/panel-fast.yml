@@ -56,6 +56,6 @@ jobs:
           echo "--- tail ---"
           tail -40 "$f" 2>/dev/null || true
           echo "--- processes ---"
-          ps -eo pid,ppid,stat,etime,pcpu,args | grep -E "akc-cli|git|kingfisher" | grep -v grep || true
+          ps -eo pid,ppid,stat,etime,pcpu,args | grep -E "gitee-key-scan|akc-cli|pipeline|git|kingfisher" | grep -v grep || true
           INNER
           REMOTE
