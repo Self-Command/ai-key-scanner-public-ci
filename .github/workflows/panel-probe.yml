@@ -60,5 +60,19 @@ jobs:
             head -c 80 /tmp/exact.json 2>/dev/null || true
             echo
           done
+          echo "--- parallel api requests ---"
+          url='https://api.gitee.com/api/v5/repos/oschina/git-osc'
+          for n in 1 2 3 4 5 6 7 8; do
+            (
+              code=0
+              meta="$(curl-impersonate-chrome -4 --max-time 8 -sS -o /tmp/parallel-$n.json \
+                -w '%{http_code} %{time_total} %{size_download}' \
+                -H "Authorization: token ${GITEE_TOKEN:-}" \
+                -H 'Accept: application/json' \
+                -H 'User-Agent: gitee-key-scan/0.1.0' "$url")" || code=$?
+              echo "parallel_request=$n exit=$code result=$meta"
+            ) &
+          done
+          wait
           INNER
           REMOTE
