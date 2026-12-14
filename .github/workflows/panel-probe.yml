@@ -75,4 +75,42 @@ jobs:
           done
           wait
           INNER
+          echo "--- sample widget/detail metadata ---"
+          docker compose -f docker-compose.yml exec -T api \
+            curl-impersonate-chrome -4 --max-time 8 -sS \
+            -H 'Accept: application/json' -H 'User-Agent: Mozilla/5.0' \
+            -H 'Referer: https://so.gitee.com/' -H 'userid: gitee-key-scan' \
+            --get --data-urlencode 'query=1048' \
+            --data-urlencode 'q=智谱 .env' \
+            --data-urlencode 'from=0' --data-urlencode 'size=5' \
+            --data-urlencode 'sort_by_f=' \
+            'https://so.gitee.com/v1/search/widget/wong1slagnlmzwvsu5ya' > /tmp/widget-sample.json
+          python3 - <<'PY' > /tmp/detail-sample.tsv
+          import json
+          d=json.load(open('/tmp/widget-sample.json'))
+          hits=(d.get('hits') or {}).get('hits') or []
+          for h in hits:
+              fields=h.get('fields') or {}
+              url=fields.get('url') or []
+              url=url[0] if isinstance(url, list) and url else url
+              path=str(url).rstrip('/').replace('https://gitee.com/','')
+              print(path.replace('\t',' '))
+          PY
+          while IFS= read -r repo; do
+            [ -z "$repo" ] && continue
+            docker compose -f docker-compose.yml exec -T api \
+              curl-impersonate-chrome -4 --max-time 8 -sS \
+              -H "Authorization: token $(grep '^GITEE_TOKEN=' .env | cut -d= -f2-)" \
+              "https://api.gitee.com/api/v5/repos/$repo" > /tmp/detail-sample.json || continue
+            python3 - "$repo" <<'PY'
+          import json,sys
+          try:
+              d=json.load(open('/tmp/detail-sample.json'))
+          except Exception as exc:
+              print(json.dumps({"repo":sys.argv[1],"error":str(exc)},ensure_ascii=False)); raise SystemExit
+          print(json.dumps({"repo":d.get("full_name"),"description":d.get("description"),
+            "created_at":d.get("created_at"),"stars":d.get("stargazers_count"),
+            "forks":d.get("forks_count"),"topics":d.get("topics")},ensure_ascii=False))
+          PY
+          done < /tmp/detail-sample.tsv
           REMOTE
