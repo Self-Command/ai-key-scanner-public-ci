@@ -77,7 +77,11 @@ jobs:
             rest="${spec#*:}"
             port="${rest%%:*}"
             if [ -n "$host" ] && [ -n "$port" ]; then
-              echo "tunnel_host_len=${#host} tunnel_port=$port"
+              case "$host" in
+                *[!0-9.]*) host_kind=domain ;;
+                *) host_kind=ipv4 ;;
+              esac
+              echo "tunnel_host_len=${#host} tunnel_port=$port tunnel_host_kind=$host_kind"
               if getent hosts "$host" >/dev/null 2>&1; then
                 echo "tunnel_dns=ok"
               else
@@ -92,6 +96,13 @@ jobs:
               echo "tunnel_config=missing"
             fi
             echo "proxy_env_present=$(env | grep -E '^(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=' | cut -d= -f1 | tr '\n' ',' || true)"
+            echo "--- gitee api probe ---"
+            api_code=0
+            api_meta="$(curl -sS --max-time 8 -o /tmp/gitee-api.json \
+              -w '%{http_code} %{time_total}' \
+              -H "Authorization: token ${GITEE_TOKEN:-}" \
+              'https://api.gitee.com/v5/search/repositories?q=openai&per_page=1')" || api_code=$?
+            echo "api_curl_exit=$api_code api_result=$api_meta"
             echo "--- state files ---"
             ls -lh /data/state/keyword* /data/state/state-*.db 2>/dev/null || true
           INNER
