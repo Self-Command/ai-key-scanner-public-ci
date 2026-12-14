@@ -48,6 +48,23 @@ jobs:
           ps -o pid,ppid,user,args -p 1018 || true
           echo "--- proxy config files ---"
           find /etc /opt -maxdepth 3 \( -iname '*sing*' -o -iname '*egress*' \) 2>/dev/null | head -30 || true
+          echo "--- sing-box config shape ---"
+          python3 - <<'PY' || true
+          import json
+          path = "/etc/sing-box/config.json"
+          with open(path) as handle:
+              cfg = json.load(handle)
+          for section in ("inbounds", "outbounds"):
+              print(f"[{section}]")
+              for item in cfg.get(section, []):
+                  keys = ("tag", "type", "listen", "listen_port", "server_port")
+                  summary = {k: item.get(k) for k in keys if k in item}
+                  if "server" in item:
+                      summary["server_len"] = len(str(item["server"]))
+                  print(json.dumps(summary, ensure_ascii=False))
+          print("[route]")
+          print(json.dumps(cfg.get("route", {}), ensure_ascii=False)[:1200])
+          PY
           echo "--- egress broker config shape ---"
           python3 - <<'PY' || true
           import json
@@ -83,6 +100,14 @@ jobs:
             socks_meta="$(curl -sS -x "$socks" --max-time 10 -o /dev/null \
               -w '%{http_code} %{time_total}' https://gitee.com)" || socks_code=$?
             echo "host_socks=$socks exit=$socks_code result=$socks_meta"
+          done
+          for port in 8443 8445 8446 8448 8449 19090 2333; do
+            for scheme in socks5h http; do
+              probe_code=0
+              probe_meta="$(curl -sS -x "$scheme://127.0.0.1:$port" --max-time 5 -o /dev/null \
+                -w '%{http_code} %{time_total}' https://gitee.com)" || probe_code=$?
+              echo "host_multi_proxy=127.0.0.1:$port scheme=$scheme exit=$probe_code result=$probe_meta"
+            done
           done
           echo "--- host tunnel probe ---"
           host_spec="${GITEE_WIDGET_TUNNEL:-}"
