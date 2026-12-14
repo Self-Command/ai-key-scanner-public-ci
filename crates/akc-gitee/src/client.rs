@@ -800,6 +800,9 @@ impl GiteeClient {
         auth: AuthMode,
         context: &str,
     ) -> Result<Value, GiteeError> {
+        if self.widget_transport == WidgetTransport::Curl {
+            return self.get_json_curl(&url, &headers, auth, context).await;
+        }
         let mut attempt: u32 = 0;
         loop {
             self.acquire().await;
@@ -821,6 +824,79 @@ impl GiteeClient {
                 }
             }
         }
+    }
+
+    async fn get_json_curl(
+        &self,
+        url: &Url,
+        headers: &HeaderMap,
+        auth: AuthMode,
+        context: &str,
+    ) -> Result<Value, GiteeError> {
+        let bin = if self.widget_impersonate_bin.as_os_str().is_empty() {
+            &self.widget_curl_bin
+        } else {
+            &self.widget_impersonate_bin
+        };
+        if bin.as_os_str().is_empty() {
+            return Err(GiteeError::Transport(
+                "no curl transport is configured for API requests".to_owned(),
+            ));
+        }
+        self.acquire().await;
+        self.metrics.record_request();
+        let mut command = Command::new(bin);
+        command
+            .arg("--silent")
+            .arg("--show-error")
+            .arg("--http1.1")
+            .arg("--ipv4")
+            .arg("--max-time")
+            .arg(self.timeout.as_secs().max(1).to_string())
+            .arg("-w")
+            .arg("\n%{http_code}");
+        for (name, value) in headers {
+            let Ok(value) = value.to_str() else {
+                continue;
+            };
+            command.arg("-H").arg(format!("{name}: {value}"));
+        }
+        if auth == AuthMode::Optional
+            && let Some(header) = self.tokens.next_header()
+            && let Ok(value) = header.to_str()
+        {
+            command.arg("-H").arg(format!("Authorization: {value}"));
+        }
+        command.arg(url.as_str());
+        let output = command.output().await.map_err(|error| {
+            GiteeError::Transport(format!("failed to run {}: {error}", bin.display()))
+        })?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let (body, status) = split_curl_status(&stdout);
+        if !output.status.success() && status == 0 {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(GiteeError::Transport(format!(
+                "{} exited with {}: {}",
+                bin.display(),
+                output.status,
+                truncate_chars(stderr.trim(), MAX_ERROR_BODY_CHARS)
+            )));
+        }
+        let body = self.sanitize_body(body.as_bytes());
+        if status != 200 {
+            return match status {
+                401 | 403 => Err(GiteeError::Auth { status, body }),
+                429 => Err(GiteeError::RateLimited {
+                    status,
+                    retry_after: None,
+                    attempts: 1,
+                }),
+                _ => Err(GiteeError::Status { status, body }),
+            };
+        }
+        serde_json::from_str(&body).map_err(|error| {
+            GiteeError::Parse(format!("{context}: invalid JSON response: {error}"))
+        })
     }
 
     async fn send_once(
