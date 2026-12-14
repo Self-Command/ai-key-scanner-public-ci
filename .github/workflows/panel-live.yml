@@ -36,6 +36,10 @@ jobs:
           set +a
           echo "--- host env names ---"
           awk -F= '/^(GITEE_WIDGET_TUNNEL|GITEE_WIDGET_TUNNEL_SECRET|HTTPS?_PROXY|ALL_PROXY|NO_PROXY)=/{print $1"=len("length($2)")"}' .env || true
+          echo "--- host listeners ---"
+          ss -ltnp 2>/dev/null | head -40 || true
+          echo "--- host proxy processes ---"
+          ps -ef | grep -Ei 'xray|v2ray|clash|trojan|socks|proxy' | grep -v grep | head -20 || true
           echo "--- host tunnel probe ---"
           host_spec="${GITEE_WIDGET_TUNNEL:-}"
           host_addr="${host_spec%%:*}"
